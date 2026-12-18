@@ -15,6 +15,7 @@ import {
     buildFetchFailureSystemLog,
     buildHttpErrorSystemLog,
     classifyFetchFailure,
+    isExpectedAmsgHttpReply,
     isSilentHttpStatusError,
     shouldLogHttpStatusError,
     shouldProbeReachability,
@@ -260,6 +261,17 @@ describe('identifyNetworkRequestSource（多来源精确识别）', () => {
         expect(supa.category).toBe('vector-db');
     });
 
+    it('决策模型两种格式的 /decisions 都标成决策模型，失败只静默留记录', () => {
+        for (const url of ['https://generativelanguage.googleapis.com/v1beta/decisions', 'https://openrouter.ai/api/alpha/decisions']) {
+            const identity = identifyNetworkRequestSource({
+                url, method: 'POST', body: JSON.stringify({ model: 'gemini-decision-1', input: '小明的答案' }), endpoints: baseEndpoints,
+            });
+            expect(identity).toMatchObject({ source: '决策模型', category: 'decision', model: 'gemini-decision-1' });
+            expect(shouldLogHttpStatusError({ status: 400, identity })).toBe(true);
+            expect(isSilentHttpStatusError({ status: 400, identity })).toBe(true);
+        }
+    });
+
     it('识别主动消息 2.0 直连 Worker 与经大陆中转的各种子接口', () => {
         const token = 'abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE';
         const relayedInstant = identifyNetworkRequestSource({
@@ -382,6 +394,24 @@ describe('identifyNetworkRequestSource（多来源精确识别）', () => {
             method: 'GET',
             endpoints: baseEndpoints,
         }).source).toBe('装扮 · 美化分享码服务');
+
+        expect(identifyNetworkRequestSource({
+            url: 'https://report.yukine.cc/report',
+            method: 'POST',
+            endpoints: baseEndpoints,
+        })).toMatchObject({ source: '应用管理 · 自定义 App 举报', via: 'direct' });
+
+        expect(identifyNetworkRequestSource({
+            url: 'https://app-review.yukine.cc/list',
+            method: 'GET',
+            endpoints: baseEndpoints,
+        })).toMatchObject({ source: '应用管理 · 自定义 App 审核名单', via: 'direct' });
+
+        expect(identifyNetworkRequestSource({
+            url: `https://app-review.yukine.cc/packages/${'a'.repeat(64)}.zip`,
+            method: 'GET',
+            endpoints: baseEndpoints,
+        })).toMatchObject({ source: '应用管理 · 用链接安装过审 App', via: 'direct', operation: 'GET /packages/…' });
 
         expect(identifyNetworkRequestSource({
             url: 'https://friedsully.com/room3d/catalog.json',
@@ -662,5 +692,34 @@ describe('iOS 安装包的来源提示', () => {
             perf: { getEntriesByName: () => [] }, isIosPackage: true,
         });
         expect(`${log.detail}\n${log.advice?.action ?? ''}`).not.toMatch(/浏览器|无痕/);
+    });
+});
+
+describe('isExpectedAmsgHttpReply（主动消息 2.0 正常流程的非 2xx 不报红）', () => {
+    const token = 'abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE';
+    const worker = 'sullyos-amsg.example.workers.dev';
+    const identify = (path: string, method: string) => identifyNetworkRequestSource({
+        url: `https://amsg-relay.friedsully.com/t/${token}/${worker}/${path}`,
+        method,
+        endpoints: baseEndpoints,
+    });
+    const reply = (code: string) => JSON.stringify({ success: false, error: { code } });
+
+    it('即时对话补图握手 409 CHAT_BLOBS_MISSING 不记', () => {
+        const identity = identify('instant-chat', 'POST');
+        expect(isExpectedAmsgHttpReply({ status: 409, identity, responseText: reply('CHAT_BLOBS_MISSING') })).toBe(true);
+        expect(isExpectedAmsgHttpReply({ status: 409, identity, responseText: reply('INSTANT_CHAT_STATE_STALE') })).toBe(false);
+        expect(isExpectedAmsgHttpReply({ status: 409, identity, responseText: '<html>' })).toBe(false);
+    });
+
+    it('任务更新 404 TASK_NOT_FOUND 不记，其余照记', () => {
+        const identity = identify('update-message?id=abc', 'PUT');
+        expect(isExpectedAmsgHttpReply({ status: 404, identity, responseText: reply('TASK_NOT_FOUND') })).toBe(true);
+        expect(isExpectedAmsgHttpReply({ status: 404, identity, responseText: reply('NOT_FOUND') })).toBe(false);
+    });
+
+    it('同样的错误码出现在别的路由上照记', () => {
+        const identity = identify('client-state', 'PUT');
+        expect(isExpectedAmsgHttpReply({ status: 409, identity, responseText: reply('CHAT_BLOBS_MISSING') })).toBe(false);
     });
 });

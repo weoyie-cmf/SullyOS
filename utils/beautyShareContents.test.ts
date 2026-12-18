@@ -4,6 +4,11 @@ const pack={type:'sully_appearance_preset',version:1,name:'作品',theme:{wallpa
 it('keeps all supported contents by default and exposes what will be shared',()=>{
  expect(selectBeautyShareContents(pack)).toEqual(pack);expect(beautyShareContents(pack).map(x=>x.key)).toEqual(['theme','desktop','css','layout','bubbles','sound']);
 });
+it('exports only the active wallpaper, even when a whitebox image is held for reset',()=>{
+ const theme={...pack.theme,chatBackground:'picked',chatWhiteboxBackground:{image:'private',style:'paper'}};
+ expect(selectBeautyShareContents({...pack,theme}).theme).not.toHaveProperty('chatWhiteboxBackground');
+ expect(mergeAppliedTheme(pack.theme,theme,{background:false,css:false}).chatWhiteboxBackground).toEqual(theme.chatWhiteboxBackground);
+});
 it('omits deselected sound and bubbles only in the outgoing copy, including embedded sound directives',()=>{
  const original=structuredClone(pack);const result=selectBeautyShareContents(pack,{sound:false,bubbles:false});
  expect(result.theme).not.toHaveProperty('chatSound');expect(result.theme.chatChromeCustomCss).not.toContain('sully-sound');
@@ -43,6 +48,44 @@ const desktopTheme=()=>({wallpaper:'preset-wall',
  launcherWidgetInstances:{'widget:photo#a1':{config:{image:'blobref:secret'}},'widget:chatPreview#b2':{config:{charId:'c1'}},'widget:custom:t1#c3':{},'widget:broken':null},
  launcherCustomWidgets:[template('t1')],launcherWidgetCss:'.sully-widget{color:red}'});
 const desktopPack=()=>({type:'sully_appearance_preset',version:1,name:'桌面',theme:desktopTheme()});
+it('特殊皮肤组件页只分享组件字段，照片、模板和桌面范围与常规桌面共用选择',()=>{
+ const photo='widget:photo#a1', anniversary='widget:anniversary#b2', custom='widget:custom:t1#c3';
+ const item=(id:string)=>({id,page:0,col:0,row:0});
+ const card={anniversaryId:'a',style:'paper',showAvatars:'true'};
+ const page={
+  launcherLayouts:{
+   portrait:{items:[{...item(photo),secret:'secret'},item(custom),item('capp:secret'),item('chat')]},
+   landscape:{items:[item(custom),item(anniversary)]},
+  },
+  launcherRemovedWidgets:['widget:clock','capp:secret'], launcherMusicVisible:false,
+  launcherWidgetInstances:{
+   [photo]:{config:{image:'blobref:nested',extra:'secret'},private:'secret'},
+   [anniversary]:{config:{...card,image:'blobref:anniversary'}},
+   [custom]:{config:{charId:'c2',wallpaper:'secret'}},
+   'capp:secret':{config:{image:'blobref:secret'}},
+  },
+  homeWidgetPage:{wallpaper:'secret'},launcherCustomWidgets:[template('secret')],launcherAppOrder:['secret'],
+ };
+ const value={...desktopPack(),theme:{...desktopTheme(),homeWidgetPage:page}};
+ const selected=(selection:Record<string,boolean>)=>selectBeautyShareContents(value,selection).theme.homeWidgetPage;
+ expect(beautyShareContents(value).find(x=>x.key==='photos')!.label).toContain('3 张');
+ expect(selected({})).toEqual({
+  launcherLayouts:{portrait:{items:[item(photo),item(custom)]},landscape:{items:[item(custom),item(anniversary)]}},
+  launcherRemovedWidgets:['widget:clock'],launcherMusicVisible:false,
+  launcherWidgetInstances:{[photo]:{config:{}},[anniversary]:{config:card},[custom]:{config:{charId:'c2'}}},
+ });
+ const noTemplates=selected({templates:false,photos:true});
+ expect(noTemplates.launcherLayouts).toEqual({portrait:{items:[item(photo)]},landscape:{items:[item(anniversary)]}});
+ expect(noTemplates.launcherWidgetInstances).toEqual({
+  [photo]:{config:{image:'blobref:nested'}},[anniversary]:{config:{...card,image:'blobref:anniversary'}},
+ });
+ expect(selected({desktop:false,photos:true})).toBeUndefined();
+ const localPage={launcherMusicVisible:true};
+ expect(mergeAppliedTheme(value.theme,{homeWidgetPage:localPage},{desktop:false}).homeWidgetPage).toEqual(localPage);
+ expect(mergeAppliedTheme(desktopTheme(),{homeWidgetPage:localPage}).homeWidgetPage).toEqual(localPage);
+ expect(mergeAppliedTheme(value.theme,{},{photos:false}).homeWidgetPage).toEqual(selected({}));
+ expect(page.launcherWidgetInstances[photo].config.image).toBe('blobref:nested');
+});
 it('lists the desktop widget parts and marks photos as opt-in',()=>{
  const contents=beautyShareContents(desktopPack());
  expect(contents.map(x=>x.key)).toEqual(['theme','desktop','templates','widgetCss','photos']);
@@ -119,6 +162,28 @@ it('keeps unticked chat parts from the local theme, splitting marked CSS blocks'
  // 本机提示音写在白框正文里：正文换成预设的，提示音仍是本机那个
  const embedded={...local(),chatSound:undefined,chatChromeCustomCss:'/* @sully-sound {"src":"local-embedded"} */ .header{}'};
  expect(mergeAppliedTheme(preset,embedded,{sound:false}).chatSound.src).toBe('local-embedded');
+});
+// 自定义 App 的桌面条目（docs/custom-apps.md「桌面图标」）：分享出去不带，应用别人的预设不丢自己的
+const withCustomApps=()=>({...desktopTheme(),
+ launcherLayouts:{portrait:{items:[{id:'chat',page:0,col:0,row:0},{id:'capp:diary',page:0,col:1,row:0}]},landscape:{items:[{id:'capp:diary',page:0,col:7,row:0}]}},
+ launcherAppOrder:['chat','capp:diary'],launcherDockOrder:['chat','capp:diary']});
+it('never ships custom app entries, whatever is ticked',()=>{
+ const value={type:'sully_appearance_preset',version:1,name:'桌面',theme:withCustomApps()};
+ for(const selection of [undefined,{},{photos:true},{templates:false},{desktop:true}] as Array<Record<string,boolean>|undefined>){
+  const result=selectBeautyShareContents(value,selection);
+  expect(JSON.stringify(result)).not.toContain('capp:');
+  expect(result.theme.launcherLayouts.portrait.items).toEqual([{id:'chat',page:0,col:0,row:0}]);
+ }
+ expect(JSON.stringify(value)).toContain('capp:diary');
+});
+it('keeps the local custom app entries when applying a preset that replaces the desktop',()=>{
+ // 预设里夹带的 capp: 条目不认，本机自己的接在预设布局后面
+ const preset={...desktopTheme(),launcherLayouts:{portrait:{items:[{id:'chat',page:0,col:0,row:0},{id:'capp:theirs',page:0,col:2,row:0}]}}};
+ const applied=mergeAppliedTheme(preset,withCustomApps());
+ expect(applied.launcherLayouts.portrait.items).toEqual([{id:'chat',page:0,col:0,row:0},{id:'capp:diary',page:0,col:1,row:0}]);
+ expect(JSON.stringify(applied)).not.toContain('capp:theirs');
+ // 不换桌面时本机的布局整份留着
+ expect(mergeAppliedTheme(preset,withCustomApps(),{desktop:false}).launcherLayouts).toEqual(withCustomApps().launcherLayouts);
 });
 it('reports only fixed labels about the selection, never preset contents',()=>{
  const value=desktopPack();

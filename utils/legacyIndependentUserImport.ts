@@ -1,5 +1,6 @@
 import { openBackupArchiveWriter, type BackupArchiveFile } from './backupArchiveWriter';
 import { openBackupZip, type BackupZipReader } from './backupZipReader';
+import { withoutPetObservation } from './activityBackup';
 import { HELP_HISTORY_KEY, helpTextHistory } from './sullyHelpBackup';
 import type { FullBackupData } from '../types';
 import { blobToDataUrl } from './blobRef';
@@ -9,7 +10,7 @@ import { restoreVoiceMessageBlobs } from './voiceMessageBackup';
 import { restoreSARLocalBackup } from './vrWorld/sarBackup';
 import { canMigrateLocalKey } from './independentUserImport';
 import { validatedProgressEntries } from './memoryPalace/backupProgress';
-import { importUserSpaces, writeSpaceVectorPage, type ImportUserSpacesOptions } from './userSpaceBackup';
+import { importUserSpaces, isOpaqueStore, mapOpaqueRow, writeSpaceVectorPage, type ImportUserSpacesOptions } from './userSpaceBackup';
 import { STORY_THEATER_APPEARANCE_STORAGE_KEY } from './storyTheaterBackup';
 import { USAGE_REMINDER_KEY } from './usageReminder';
 import { APP_LOCK_SETTINGS_KEY } from './appLock';
@@ -33,6 +34,7 @@ const tableFields: Partial<Record<keyof FullBackupData, string>> = {
     vrNovels: 'vr_novels', vrAnnotations: 'vr_annotations', customCreatorParts: 'cc_custom_parts', vrScripts: 'vr_scripts',
     vrStagedPlays: 'vr_plays', vrPresets: 'vr_presets', vrLetters: 'vr_letters', vrSettings: 'vr_settings',
     worlds: 'worlds', worldEpisodes: 'world_episodes', pixelHomeAssets: 'pixel_home_assets', pixelHomeLayouts: 'pixel_home_layouts',
+    customApps: 'custom_apps', customAppData: 'custom_app_data', customAppWrites: 'custom_app_writes',
     collaborationSessions: 'collab_sessions', collaborationMessages: 'collab_messages', collaborationCategories: 'collab_categories',
 };
 
@@ -145,7 +147,7 @@ export async function importLegacyAsIndependentUser(data: FullBackupData, zip: a
     for (const [id, image] of Object.entries(data.customIcons || {})) saveAsset(`icon_${id}`, image);
     for (const preset of data.appearancePresets || []) saveAsset(`appearance_preset_${preset.id}`, preset, true);
     for (const [charId, hwm] of Object.entries(data.memoryPalaceHighWaterMarks || {})) saveAsset(`mp_hwm_v1_${charId}`, { version: 1, charId, msgId: hwm, updatedAt: Date.now() });
-    tables.assets = [...assets.values()];
+    tables.assets = [...assets.values()].map(withoutPetObservation);
 
     const local: Record<string, string> = Object.create(null);
     const put = (key: string, value: unknown, json = false) => {
@@ -193,7 +195,9 @@ export async function importLegacyAsIndependentUser(data: FullBackupData, zip: a
     const stores: Record<string, string[]> = Object.create(null);
     for (const [store, rows] of Object.entries(tables)) {
         const path = `spaces/default/${store}.0.json`;
-        files.set(path, JSON.stringify(await encode(rows))); stores[store] = [path];
+        // 自定义 App 的包和数据除图标外原样带过去，理由见 userSpaceBackup.ts 的 OPAQUE_STORE_ASSET_FIELDS。
+        const encoded = isOpaqueStore(store) ? await Promise.all(rows.map(row => mapOpaqueRow(store, row, encode))) : await encode(rows);
+        files.set(path, JSON.stringify(encoded)); stores[store] = [path];
     }
     const blobs = [];
     if (zip) for (const entry of await readBlobsIndex(zip)) {

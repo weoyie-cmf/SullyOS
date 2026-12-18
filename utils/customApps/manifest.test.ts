@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import { CUSTOM_APP_API_VERSION } from './limits';
+import { validateManifest } from './manifest';
+
+const validRaw = () => ({
+  id: 'com.example.diary',
+  name: '小明的日记',
+  version: '1.0.0',
+  author: '小明',
+  description: '记点小事',
+  api: 1,
+  permissions: ['characters', 'model'],
+  requiredPermissions: ['characters'],
+  modelPurposes: [{ id: 'summarize', label: '总结今天的日记', trigger: 'user' }],
+});
+
+const errorOf = (raw: unknown) => {
+  const result = validateManifest(raw);
+  if (result.ok) throw new Error('应当判为不合规');
+  return result.error;
+};
+
+describe('validateManifest', () => {
+  it('合规的 manifest 原样通过，未知字段被丢掉', () => {
+    const result = validateManifest({ ...validRaw(), homepage: 'https://example.com', modelPurposes: [{ ...validRaw().modelPurposes[0], extra: 1 }] });
+    expect(result).toEqual({ ok: true, manifest: validRaw() });
+  });
+
+  it('可缺省的字段补上默认值，文字先 trim，权限去重', () => {
+    const { description, permissions, requiredPermissions, modelPurposes, ...rest } = validRaw();
+    const result = validateManifest({ ...rest, name: '  小明的日记 ', permissions: ['characters', 'characters'] });
+    expect(result).toEqual({ ok: true, manifest: { ...rest, description: '', permissions: ['characters'], requiredPermissions: [], modelPurposes: [] } });
+  });
+
+  it('不是对象', () => {
+    expect(errorOf(null)).toContain('对象');
+    expect(errorOf([])).toContain('对象');
+  });
+
+  it.each(['ab', 'Com.example', '-abc', 'a_b_c', 'a'.repeat(65), 42])('id 不合规：%s', id => {
+    expect(errorOf({ ...validRaw(), id })).toContain('包的标识');
+  });
+
+  it('名字带换行或控制字符', () => {
+    expect(errorOf({ ...validRaw(), name: '小明\n安装成功' })).toContain('换行');
+    expect(errorOf({ ...validRaw(), author: '小明\u0007' })).toContain('换行');
+    // 从右到左覆盖符，能把后面的文字倒过来显示。
+    expect(errorOf({ ...validRaw(), version: `1.0${String.fromCharCode(0x202e)}` })).toContain('换行');
+  });
+
+  it('简介可以换行', () => {
+    expect(validateManifest({ ...validRaw(), description: '第一行\n第二行' }).ok).toBe(true);
+  });
+
+  it('文字长度超限或为空', () => {
+    expect(errorOf({ ...validRaw(), name: '字'.repeat(31) })).toContain('名字');
+    expect(errorOf({ ...validRaw(), name: '   ' })).toContain('名字');
+    expect(errorOf({ ...validRaw(), version: '1'.repeat(21) })).toContain('版本');
+    expect(errorOf({ ...validRaw(), author: undefined })).toContain('作者');
+    expect(errorOf({ ...validRaw(), description: '字'.repeat(301) })).toContain('简介');
+    // 按字符数算：30 个表情不超限。
+    expect(validateManifest({ ...validRaw(), name: '😀'.repeat(30) }).ok).toBe(true);
+  });
+
+  it('api 过高', () => {
+    expect(errorOf({ ...validRaw(), api: CUSTOM_APP_API_VERSION + 1 })).toBe('这个 App 需要更新版本的应用才能安装');
+  });
+
+  it.each([0, 1.5, '1', undefined])('api 不是正整数：%s', api => {
+    expect(errorOf({ ...validRaw(), api })).toContain('接口版本');
+  });
+
+  it('不认识的权限直接判不合规', () => {
+    expect(errorOf({ ...validRaw(), permissions: ['characters', 'network'] })).toContain('"network"');
+    expect(errorOf({ ...validRaw(), permissions: 'characters' })).toContain('列表');
+  });
+
+  it('必需的权限：只能从申请过的读取类里挑，调模型不能标，按角色的两项要配着挑角色', () => {
+    const raw = { ...validRaw(), permissions: ['characters', 'user.profile', 'chat.read', 'memory.recall', 'model'] };
+    const ok = validateManifest({ ...raw, requiredPermissions: ['user.profile', 'chat.read', 'chat.read'] });
+    expect(ok.ok && ok.manifest.requiredPermissions).toEqual(['user.profile', 'chat.read']);
+    expect(errorOf({ ...raw, requiredPermissions: 'characters' })).toContain('列表');
+    expect(errorOf({ ...raw, requiredPermissions: ['model'] })).toContain('不能标成必需');
+    expect(errorOf({ ...raw, requiredPermissions: ['network'] })).toContain('"network"');
+    expect(errorOf({ ...raw, permissions: ['user.profile', 'model'], requiredPermissions: ['characters'] })).toContain('先写进 permissions');
+    expect(errorOf({ ...raw, permissions: ['chat.read', 'model'], requiredPermissions: ['chat.read'] })).toContain('挑角色');
+  });
+
+  it('申请了 model 却没登记用途', () => {
+    expect(errorOf({ ...validRaw(), modelPurposes: [] })).toContain('至少一条用途');
+  });
+
+  it('登记了用途却没申请 model', () => {
+    expect(errorOf({ ...validRaw(), permissions: ['characters'] })).toContain('没有申请');
+  });
+
+  it('用途 id 重复', () => {
+    const purpose = validRaw().modelPurposes[0];
+    expect(errorOf({ ...validRaw(), modelPurposes: [purpose, { ...purpose, label: '另一件事' }] })).toContain('重复');
+  });
+
+  it('用途 id、label、trigger 不合规', () => {
+    const purpose = validRaw().modelPurposes[0];
+    expect(errorOf({ ...validRaw(), modelPurposes: [{ ...purpose, id: 'Summarize' }] })).toContain('id');
+    expect(errorOf({ ...validRaw(), modelPurposes: [{ ...purpose, label: '同意\n就能领奖励' }] })).toContain('换行');
+    expect(errorOf({ ...validRaw(), modelPurposes: [{ ...purpose, label: '' }] })).toContain('label');
+    expect(errorOf({ ...validRaw(), modelPurposes: [{ ...purpose, trigger: 'always' }] })).toContain('trigger');
+    expect(errorOf({ ...validRaw(), modelPurposes: ['summarize'] })).toContain('形式');
+  });
+
+  it('用途最多 10 条', () => {
+    const purposes = Array.from({ length: 11 }, (_, i) => ({ id: `p${i}`, label: `用途${i}`, trigger: 'auto' }));
+    expect(errorOf({ ...validRaw(), modelPurposes: purposes })).toContain('最多登记 10 条');
+    expect(validateManifest({ ...validRaw(), modelPurposes: purposes.slice(0, 10) }).ok).toBe(true);
+  });
+});
+
+describe('写入入口和图片地址', () => {
+  const writeRaw = (extra: Record<string, unknown> = {}) => ({
+    ...validRaw(),
+    permissions: ['characters', 'model', 'write'],
+    writePurposes: [
+      { id: 'send', label: '发一句', target: 'chat.text', as: 'user', trigger: 'user' },
+      { id: 'save', label: '存进记忆', target: 'memory.daily', trigger: 'auto' },
+    ],
+    ...extra,
+  });
+
+  it('合规的入口原样通过；没登记入口的包不多出这两个字段', () => {
+    const result = validateManifest(writeRaw({ imageUrls: undefined }));
+    expect(result.ok && result.manifest.writePurposes).toEqual(writeRaw().writePurposes);
+    const plain = validateManifest(validRaw());
+    expect(plain.ok && ('writePurposes' in plain.manifest || 'imageUrls' in plain.manifest)).toBe(false);
+  });
+
+  it('write 权限和入口成对出现；write 不能标成必需', () => {
+    expect(errorOf(writeRaw({ writePurposes: [] }))).toContain('至少一个入口');
+    expect(errorOf({ ...writeRaw(), permissions: ['characters', 'model'] })).toContain('没有申请写入');
+    expect(errorOf(writeRaw({ requiredPermissions: ['write'] }))).toContain('不能标成必需');
+  });
+
+  it('target 只能是八个固定值；私聊必须写 as，别的目标不能写', () => {
+    const one = (purpose: Record<string, unknown>) => writeRaw({ writePurposes: [{ id: 'a', label: '入口', trigger: 'user', ...purpose }] });
+    for (const target of ['chat.text', 'chat.html']) {
+      expect(errorOf(one({ target }))).toContain('as');
+      expect(errorOf(one({ target, as: 'assistant' }))).toContain('as');
+      expect(validateManifest(one({ target, as: 'character' })).ok).toBe(true);
+    }
+    for (const target of ['worldbook.entry', 'memory.daily', 'bank.transaction', 'life.record', 'calendar.anniversary', 'feed.post']) {
+      expect(validateManifest(one({ target })).ok).toBe(true);
+      expect(errorOf(one({ target, as: 'user' }))).toContain('不能写 as');
+    }
+    expect(errorOf(one({ target: 'memory.palace' }))).toContain('target');
+    expect(errorOf(one({ target: 'chat.text', as: 'user', trigger: 'always' }))).toContain('trigger');
+  });
+
+  it('id、label 的规矩同调模型的用途，最多 10 个入口', () => {
+    const purposes = Array.from({ length: 11 }, (_, i) => ({ id: `w${i}`, label: `入口${i}`, target: 'memory.daily', trigger: 'auto' }));
+    expect(errorOf(writeRaw({ writePurposes: purposes }))).toContain('最多登记 10 个');
+    expect(validateManifest(writeRaw({ writePurposes: purposes.slice(0, 10) })).ok).toBe(true);
+    expect(errorOf(writeRaw({ writePurposes: [purposes[0], purposes[0]] }))).toContain('重复');
+    expect(errorOf(writeRaw({ writePurposes: [{ ...purposes[0], id: 'Bad_ID' }] }))).toContain('id');
+    expect(errorOf(writeRaw({ writePurposes: [{ ...purposes[0], label: '第一行\n第二行' }] }))).toContain('换行');
+  });
+
+  it('图片地址只收 https 完整地址，去重，最多 16 条、每条最长 300 字符，只有登记了 chat.html 入口的包能带', () => {
+    const html = (imageUrls: unknown) => writeRaw({ writePurposes: [{ id: 'card', label: '发卡片', target: 'chat.html', as: 'character', trigger: 'user' }], imageUrls });
+    const url = 'https://example.com/bg.png';
+    const ok = validateManifest(html([url, url, 'https://example.com/a.png']));
+    expect(ok.ok && ok.manifest.imageUrls).toEqual([url, 'https://example.com/a.png']);
+    expect(errorOf(writeRaw({ imageUrls: [url] }))).toContain('chat.html');
+    for (const bad of ['http://example.com/a.png', '//example.com/a.png', 'https://exa mple.com', `https://example.com/${String.fromCodePoint(0x202e)}`, 'https://example.com/\n', 42]) {
+      expect(errorOf(html([bad]))).toContain('imageUrls');
+    }
+    const long = `https://example.com/${'a'.repeat(300 - 20)}`;
+    expect(long.length).toBe(300);
+    expect(validateManifest(html([long])).ok).toBe(true);
+    expect(errorOf(html([`${long}a`]))).toContain('300');
+    const many = Array.from({ length: 17 }, (_, i) => `https://example.com/${i}.png`);
+    expect(validateManifest(html(many.slice(0, 16))).ok).toBe(true);
+    expect(errorOf(html(many))).toContain('16');
+    expect(errorOf(html('https://example.com'))).toContain('列表');
+  });
+});

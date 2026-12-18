@@ -215,6 +215,7 @@ const OPAQUE_FULLSCREEN_APPS: ReadonlySet<AppID> = new Set<AppID>([
     AppID.Settings,
     AppID.Appearance,
     AppID.Gallery,
+    AppID.SpaceManager,
     AppID.User,
     AppID.LifeRecord,
     AppID.Schedule,
@@ -238,6 +239,8 @@ const OPAQUE_FULLSCREEN_APPS: ReadonlySet<AppID> = new Set<AppID>([
     AppID.VRWorld,
     AppID.WorldHome,
     AppID.CharCreatorDev,
+    AppID.CustomApp,
+    AppID.AppManager,
 ]);
 
 export const canHideShellBackdropWhenSettled = (

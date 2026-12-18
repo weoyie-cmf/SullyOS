@@ -34,7 +34,19 @@
 
 Live2D 的处理依据是 Live2D Proprietary Software License Agreement 第 5 条：Redistributable Code 可以随作品分发给最终用户，但须原样分发，且不得置于要求公开源码的许可之下。所以它能进安装包，不能进仓库；用户协议里要有一句不得提取、再分发该组件（5.2.2）。
 
-AI 生成的 HTML 卡片、协同工作作品、美化装扮、桌面的自制模板组件都是不可执行的内容（卡片和模板组件的 iframe 不带 `allow-scripts`，作品与装扮只有样式和数据），不在此限。模板组件的沙盒为什么永远不开脚本权限，见 [`launcher-widgets.md`](./launcher-widgets.md) 的「安全模型」。
+AI 生成的 HTML 卡片、协同工作作品、美化装扮、桌面的自制模板组件都是不可执行的内容（卡片和模板组件的 iframe 不带 `allow-scripts`，作品与装扮只有样式和数据），不在此限。协同工作里唯一带代码的作品是「App 制作」：这个制作器在 iOS 包里不出现，备份恢复来的这类作品只能看静态预览、装不了。模板组件的沙盒为什么永远不开脚本权限，见 [`launcher-widgets.md`](./launcher-widgets.md) 的「安全模型」。
+
+### 自定义 App 只认过审的
+
+自定义 App（[`custom-apps.md`](./custom-apps.md)）是用 JavaScript 写的小应用，按 2.5.2 属于包外代码。审核指南 4.7 允许应用里运行 HTML5 / JavaScript 小应用，条件是宿主对它提供的每一个小应用负责，包括确保它们符合审核指南和适用的法律。近期审核对「运行用户导入或 AI 生成的代码」的应用收得很紧。
+
+所以 iOS 包只装、只运行通过人工审核的包（指纹在审核名单的「过审」里，见 [`custom-apps.md`](./custom-apps.md)「审核」）。审核名单就是宿主对这些小应用负责的记录：每个过审的包都有人看过源码，有问题可以撤销，撤销后 iOS 包里打不开。没过审的包没人看过，宿主没法为它负责，所以导入文件、协同工作的「App 制作」和应用管理里的「下载开发文档」都不出现。授权方面和网页版一样：过审 App 的写入「不再询问」、调模型的逐次询问开关照常可用。
+
+4.7.4 要求每个小应用都有能直接打开的通用链接。过审的包本来就有安装链接 `https://friedsully.com/?install-app=<指纹>`，主 App 声明了关联域名 `applinks:friedsully.com`（`ios/App/App/App.entitlements`），站点上的 `public/.well-known/apple-app-site-association` 只认带 `install-app` 参数的根路径和 `/canary/`，其他网址照常在浏览器里打开。在装了 iOS 包的手机上点安装链接会直接进 App 的链接安装，时机和网页带着参数打开一样，排在首次启动确认、锁屏和版本公告之后（`components/PhoneShell.tsx`）。
+
+- 关联文件没有扩展名，`public/_headers` 让它按 `application/json` 返回。苹果从自己的 CDN 取这个文件，不跟随跳转，站点上不能给这个路径加跳转。
+- 文件里的应用标识是「团队编号 + 包名」，团队编号和 `utils/deploymentSource.ts` 里登记的官方值一致。换团队或包名要一起改，`utils/customAppsPackageGate.test.ts` 会挂。
+- 在开发者后台的 App ID 上要开 Associated Domains 能力，自动签名会在构建时开好。
 
 ## iOS 包不带的功能
 
@@ -48,6 +60,9 @@ AI 生成的 HTML 卡片、协同工作作品、美化装扮、桌面的自制�
 | 美化投稿 | 投稿有作者账号，但没有删除账号的途径（5.1.1(v)）；凭码领取与装扮库浏览保留，装扮库补举报入口 |
 | 打赏入口（赞赏码） | 给开发者的打赏须走应用内购买（3.1.1） |
 | 主屏图标编辑器 | 注入网页图标对原生应用无效 |
+| 没过审的自定义 App（导入文件、安装、运行） | 没人看过的包外代码，宿主没法为它负责（2.5.2、4.7）；过审的照常装、照常用，见上文「自定义 App 只认过审的」 |
+| 带敏感内容标签的自定义 App（浏览、安装、运行） | 审核时标为成人、血腥猎奇或其他敏感内容的版本，按没过审处理；见 [`custom-apps.md`](./custom-apps.md)「敏感内容标签」 |
+| 协同工作「App 制作」、应用管理「下载开发文档」 | 做出来的都是没过审的包，装不上 |
 
 这些功能在网页版和安卓包里不受影响。
 
@@ -55,6 +70,14 @@ AI 生成的 HTML 卡片、协同工作作品、美化装扮、桌面的自制�
 
 - 小红书没有统一的启用判断，闸在配置的来源处：`gateXhsForPackage`（`utils/xhsMcpConfig.ts`）让界面、提示词、聊天工具和云端快照读到的小红书配置一律是关闭，存储和备份导出用原值。新增直接读 `os_realtime_config` 的地方也要过这道闸。
 - 邮局、诗集、微博、网易云、美化投稿的闸在各自的请求出口和「是否已接入」的判定处；彼方的房间用 `vrRoomInPackage`（`utils/vrWorld/constants.ts`）。
+- 自定义 App（[`custom-apps.md`](./custom-apps.md)）的入口在 iOS 包里都开着：应用管理在桌面上，拉审核名单，安装链接和通用链接都能进链接安装，启动时照常提示「上次没有正常退出」，冷启动快照报安装数。闸用 `packageHas('unreviewedCustomApps')`、`packageHas('restrictedCustomApps')` 和 `packageHas('customAppMaker')` 判断，落在这几处：
+  - 安装：`installCustomApp`（`utils/customApps/installed.ts`）在写库之前现拉一次名单，不在「过审」里就拒装并给出「此版本只能安装通过审核的应用」；拉不到名单也拒装。不用本机存的那份，那份可能是撤销之前的。
+  - 运行：`checkCustomAppBeforeLaunch`（`utils/customApps/reviewSync.ts`）照常限时拉名单，拉不到用本机存的；一份名单都没有、核对失败或不在「过审」里，运行页不启动 App 的代码，只显示「此版本只能运行通过审核的应用」和返回。撤销的照常弹撤销提示，但没有「继续作为未审 App 使用」，只有「导出数据并停用」和「返回」；在网页版点过的「继续使用」在 iOS 包里不算数。
+  - 带敏感内容标签的版本：本机记成未审（`reviewSourceOf`），安装和运行因此走上面两道闸，拦下时的文案换成「此应用包含敏感内容，仅支持网页版与安卓版」；链接安装在下载之前就拦（`installLink.ts`）；浏览页滤掉带标条目（`CustomAppCatalog.tsx`）。
+  - 桌面只画过审的 App 的图标，没过审的格子按「数据往返无损」原样写回。
+  - 制作器：协同工作不列「App 制作」，备份恢复来的这类作品只能预览，安装按钮被校验报错挡住；`openAppManagerToInstall` 一开头就返回。
+
+  从网页版备份恢复来的没过审的 App 和它们的数据照常留在库里、照常进出备份，导回网页版照常可用。`utils/customAppsPackageGate.test.ts` 钉住。
 - 音乐 App 在 iOS 包里只有本地导入的音频，见 [`local-music.md`](./local-music.md)。
 - 公开装扮库的举报入口见 [`beauty-share.md`](./beauty-share.md)。读者给作者的留言（Repo）经人工审核后才转交，iOS 包保留。
 
@@ -75,8 +98,8 @@ AI 生成的 HTML 卡片、协同工作作品、美化装扮、桌面的自制�
 
 | 数据 | 保存时怎么保留 | 实现 |
 |---|---|---|
-| 桌面图标顺序 | 小红书两个 App 留在存储顺序里原来的格子上 | `launcherOrderForSave`（`utils/packageHiddenEntries.ts`） |
-| 桌面坐标布局 | 小红书两个 App 带着原来的页号和格子写回存储，回到网页版优先占回原位 | `mergeLayoutForSave`（`utils/launcherLayout.ts`） |
+| 桌面图标顺序 | 小红书两个 App 和没过审的自定义 App 留在存储顺序里原来的格子上 | `launcherOrderForSave`（`utils/packageHiddenEntries.ts`） |
+| 桌面坐标布局 | 小红书两个 App 和没过审的自定义 App 带着原来的页号和格子写回存储，回到网页版优先占回原位 | `mergeLayoutForSave`（`utils/launcherLayout.ts`） |
 | 悬浮球快捷导航 | 只写改动的那一格，其余格子按存储原值写回 | `setNavigationBallSlot`（`utils/navigationBall.ts`） |
 | 音乐播放队列 | 网易云歌留在原位置，本地歌那几格换成现在的；没在放本地歌时仍指向原来那首 | `saveState`（`context/MusicContext.tsx`） |
 | 哔哔接话任务 | 挂在微博帖子上的任务不因「帖子看不到」被标记结束 | `prepareFriendFeedEmotionTask`（`utils/friendFeedEmotion.ts`） |
@@ -127,6 +150,22 @@ iOS 包按 iOS 全屏 PWA 处理：`isIOSStandaloneWebApp()`（`utils/iosStandal
 - **键盘浅色、窗口底色白色**：网页声明的配色方案是浅色，Safari 里键盘因此是浅色，`Keyboard.style` 也写 `light`，两边一致（这个选项也只对 iOS 生效）。WebView 缩短后，键盘底部地球仪和麦克风那一排是半透明的，透出来的是原生窗口的底色；窗口默认没有底色、显示成黑色，第三方输入法下尤其明显，所以在 `AppDelegate` 里把窗口底色设成白色。
 - 回归守卫在 `utils/iosPackageShell.test.ts`。
 
+## WebKit 残留的临时文件
+
+网页每次用 `createWritable()` 往私有文件区（OPFS）写文件，WebKit 都先在 App 的 `tmp/com.apple.WebKit.Networking/` 下写一份同样大小的 `FileSystemWritableStream*` 副本。写完关闭、连正式文件也删掉以后，这份副本仍然留着。文件选择器选中的文件也会被拷到 `tmp/WKFileUploadPanel-*`，用完同样不删。2026-12 真机实测：这些文件放了 3 天、经过多次冷启动都还在，系统也没有清理，计入设置里的「文稿与数据」。备份导出、云端下载都会写 OPFS，所以每做一次就多占一份和备份一样大的空间。
+
+网页碰不到 `tmp`，所以由 `AppDelegate` 在冷启动时删掉这两类文件。这个时候页面还没开始运行，不会有正在写的流，也不会有正在读的选中文件。从后台切回前台不清，残留留到下次冷启动。回归守卫在 `utils/iosPackageShell.test.ts`。
+
+App 容器里有哪些文件、各多大，可以用 `xcrun devicectl device info files --device <设备> --domain-type appDataContainer --domain-identifier com.friedsully.os` 查看。TestFlight 装的包也能列出来，不需要装开发版。
+
+## 自动备份与「文件」App
+
+iOS 包定期把整合备份写进 `Documents/自动备份`，只留最近几份，细节见 [`auto-backup.md`](./auto-backup.md)。
+
+- `Info.plist` 打开了 `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace`，`Documents` 出现在「文件」App 的 我的 iPhone › 糯米机 里，用户可以直接拷走或在导入时选中。
+- 原生插件 `ios/App/App/AutoBackupPlugin.swift`（页面里叫 `AutoBackup`，在 `MainViewController.swift` 注册）提供可用空间、建文件夹并排除出 iCloud 设备备份、`beginBackgroundTask` 续时三样；写文件用 `@capacitor/filesystem`。
+- 网页数据（IndexedDB 等）在 WKWebView 里拿不到持久化许可，存储用量面板和存储空间组件里原来的「持久化许可」在 iOS 包里换成自动备份的状态。
+
 ## 后台音频
 
 `Info.plist` 的 `UIBackgroundModes` 开了 `audio`，本地音乐切到后台或锁屏后继续播放。原生侧不设置 `AVAudioSession` 的类别：网页音频的会话由 WebKit 自己管理，应用设置的类别对它不生效，还可能打断正在播放的声音。
@@ -172,7 +211,7 @@ iOS 包不接原生网络通道，模型请求和网页版一样直接从网页�
 
 ## 真机验证清单
 
-模拟器（iOS 26.4）上已经确认：复制按钮、首启确认页与告知弹窗、演示模式聊天、备份导出拉起分享面板、本地音频的文件选择器、麦克风 / 语音识别 / 定位三条用途说明的显示、模型服务商的跨域（见上文）、系统界面语言（见「提审需要的材料」）、键盘弹出与收起时的布局。
+模拟器（iOS 26.4）上已经确认：自动备份写出、改名、保留份数和「文件」可见的标记（见 [`auto-backup.md`](./auto-backup.md)）、复制按钮、首启确认页与告知弹窗、演示模式聊天、备份导出拉起分享面板、本地音频的文件选择器、麦克风 / 语音识别 / 定位三条用途说明的显示、模型服务商的跨域（见上文）、系统界面语言（见「提审需要的材料」）、键盘弹出与收起时的布局。
 
 还要装到真机上确认的：
 
@@ -186,3 +225,4 @@ iOS 包不接原生网络通道，模型请求和网页版一样直接从网页�
 - 上传 TestFlight 后后台有没有隐私清单或推送权限相关的警告邮件
 - 原生推送整条链路，清单见 [`ios-native-push.md`](./ios-native-push.md#还没验证的)
 - 装扮库举报入口的复制按钮与邮件链接
+- 自动备份，清单见 [`auto-backup.md`](./auto-backup.md#还没在真机上验证的)

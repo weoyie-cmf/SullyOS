@@ -35,6 +35,7 @@ export interface NetworkRequestIdentity {
         | 'llm'
         | 'embedding'
         | 'rerank'
+        | 'decision'
         | 'vector-db'
         | 'amsg2'
         | 'music'
@@ -734,6 +735,18 @@ export const identifyNetworkRequestSource = (input: IdentifyNetworkRequestInput)
         };
     }
 
+    if (/\/decisions\/?$/i.test(pathname)) {
+        return {
+            source: '决策模型',
+            category: 'decision',
+            via: isSameOrigin ? 'same-origin' : 'direct',
+            operation: '封闭题判断 (/decisions)',
+            configSource: '设置 → API 配置 → 决策模型',
+            model: bodyHints.model,
+            impactHint: '决策模型失败时，用到它的地方（如自习室填空题批改）照原来的规则判断，不影响主对话 API 和主动消息推送。',
+        };
+    }
+
     if (
         pathname.includes('/memory_vectors')
         || pathname.includes('/rpc/match_vectors')
@@ -1060,6 +1073,41 @@ export const identifyNetworkRequestSource = (input: IdentifyNetworkRequestInput)
             via: 'direct',
             operation: `${method} ${pathname}`,
             configSource: `装扮库静态目录 (${parsed.host})`,
+        };
+    }
+
+    // 自定义 App 举报转发点（utils/customApps/report.ts，worker/app-report）
+    if (hostLower === 'report.yukine.cc') {
+        return {
+            source: '应用管理 · 自定义 App 举报',
+            category: 'other',
+            via: 'direct',
+            operation: `${method} ${pathname}`,
+            configSource: `举报转发点 (${parsed.host})`,
+            impactHint: '仅影响举报能否发出；发不出去时举报面板会给出可复制的文字和联系邮箱，不影响 App 本身和存档。',
+        };
+    }
+
+    // 自定义 App 审核名单（utils/customApps/reviewList.ts）和过审包下载（utils/customApps/installLink.ts），worker/app-review
+    if (hostLower === 'app-review.yukine.cc') {
+        if (pathname.startsWith('/packages/')) {
+            return {
+                source: '应用管理 · 用链接安装过审 App',
+                category: 'other',
+                via: 'direct',
+                // 指纹认得出装的是哪个 App，不进诊断记录
+                operation: `${method} /packages/…`,
+                configSource: `过审包托管 (${parsed.host})`,
+                impactHint: '仅影响用链接安装；下载不到时安装弹窗会写明，可以改用 App 包文件安装，不影响已装的 App 和存档。',
+            };
+        }
+        return {
+            source: '应用管理 · 自定义 App 审核名单',
+            category: 'other',
+            via: 'direct',
+            operation: `${method} ${pathname}`,
+            configSource: `审核名单 (${parsed.host})`,
+            impactHint: '仅影响自定义 App 的审核标记能否更新；拉不到时沿用本机上次拉到的名单，不影响 App 本身和存档。',
         };
     }
 

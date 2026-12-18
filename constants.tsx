@@ -1,8 +1,10 @@
 import React from 'react';
 import BibiIcon from './components/os/BibiIcon';
+import SpaceManagerIcon from './components/os/SpaceManagerIcon';
 import { AppConfig, AppID } from './types';
 import { packageHas } from './utils/iosPackage';
 import {
+  PawPrint,
   UserCircle,
   IdentificationCard,
   ChatTeardrop,
@@ -38,6 +40,7 @@ import {
   Planet,
   Wrench,
   HouseLine,
+  SquaresFour,
   Leaf,
 } from '@phosphor-icons/react';
 
@@ -49,6 +52,7 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   GroupChat: ({ className }) => <UsersThree className={className} weight="regular" />,
   Settings: ({ className }) => <GearSix className={className} weight="regular" />,
   Gallery: ({ className }) => <Images className={className} weight="regular" />,
+  SpaceManager: SpaceManagerIcon,
   ThemeMaker: ({ className }) => <PaintBrush className={className} weight="regular" />,
   Appearance: ({ className }) => <Palette className={className} weight="regular" />,
   Date: ({ className }) => <Heart className={className} weight="regular" />,
@@ -56,6 +60,7 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   Schedule: ({ className }) => <SealCheck className={className} weight="regular" />,
   Room: ({ className }) => <House className={className} weight="regular" />,
   CheckPhone: ({ className }) => <DeviceMobileCamera className={className} weight="regular" />,
+  DesktopPet: ({ className }) => <PawPrint className={className} weight="regular" />,
   FriendFeed: ({ className }) => <BibiIcon variant="line" className={className} />,
   Social: ({ className }) => <Fire className={className} weight="regular" />,
   Study: ({ className }) => <Books className={className} weight="regular" />,
@@ -81,6 +86,7 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   VRWorld: ({ className }) => <Planet className={className} weight="regular" />,
   CharCreatorDev: ({ className }) => <Wrench className={className} weight="regular" />,
   WorldHome: ({ className }) => <HouseLine className={className} weight="regular" />,
+  AppManager: ({ className }) => <SquaresFour className={className} weight="regular" />,
   LifeRecord: ({ className }) => <Leaf className={className} weight="regular" />,
 };
 
@@ -95,6 +101,7 @@ export const INSTALLED_APPS: AppConfig[] = [
   // 家园不再做独立桌面图标，改从「小小窝 · 像素家园」里进入（openApp(AppID.WorldHome) 仍可渲染）
   // { id: AppID.WorldHome, name: '家园', icon: 'WorldHome', color: 'emerald' },
   { id: AppID.CheckPhone, name: '查手机', icon: 'CheckPhone', color: 'slate' },
+  { id: AppID.DesktopPet, name: '随行桌宠', icon: 'DesktopPet', color: 'amber' },
   { id: AppID.FriendFeed, name: '哔哔', icon: 'FriendFeed', color: 'emerald' },
   // { id: AppID.Browser, name: '浏览器', icon: 'Browser', color: 'blue' }, // Hidden
   { id: AppID.Date, name: '见面', icon: 'Date', color: 'pink' },
@@ -125,9 +132,21 @@ export const INSTALLED_APPS: AppConfig[] = [
   { id: AppID.LifeSim, name: '都市人生', icon: 'LifeSim', color: 'purple' },
   { id: AppID.SpecialMoments, name: '特别时光', icon: 'SpecialMoments', color: 'pink' },
   { id: AppID.Music, name: '音乐', icon: 'Music', color: 'rose' },
+  // 新 App 接在末尾：没整理过、也没存过图标顺序的桌面按这份顺序排，插在中间会让后面的图标全挪一格
+  { id: AppID.AppManager, name: '应用管理', icon: 'AppManager', color: 'slate' },
   { id: AppID.CharCreatorDev, name: '捏脸·开发', icon: 'CharCreatorDev', color: 'amber' }, // 仅开发模式显示（Launcher 过滤）
+  { id: AppID.SpaceManager, name: '空间管家', icon: 'SpaceManager', color: 'violet' },
   // { id: AppID.QQBridge, name: 'QQ 桥', icon: 'QQBridge', color: 'sky' }, // Hidden temporarily
 ];
+
+/**
+ * 这份构建能不能进这个 App。iOS 包不带的 App 不只是桌面上没图标：快捷导航、旧数据或别处直接打开也不进去
+ * （docs/ios-package.md）。OSContext 的 openApp 用它拦。
+ */
+export const isAppInPackage = (appId: AppID): boolean => {
+  if (appId === AppID.XhsFreeRoam || appId === AppID.XhsStock) return packageHas('xiaohongshu');
+  return true;
+};
 
 /** 只在开发模式显示的 App：桌面（apps/Launcher.tsx）在开发模式外隐藏它们。 */
 export const DEV_ONLY_APP_IDS: ReadonlySet<string> = new Set([AppID.CharCreatorDev]);
@@ -144,6 +163,7 @@ export const LAUNCHER_WIDGET_ALLOWED_APPS: readonly string[] = INSTALLED_APPS
 // 只查 INSTALLED_APPS 的话这些 App 会被静默漏掉（比如「家园」是从小小窝进的）。
 export const HIDDEN_APP_NAMES: Partial<Record<AppID, string>> = {
   [AppID.WorldHome]: '家园',
+  [AppID.CustomApp]: '自定义 App',
 };
 
 export const DOCK_APPS = [AppID.Chat, AppID.GroupChat, AppID.Social, AppID.Settings];

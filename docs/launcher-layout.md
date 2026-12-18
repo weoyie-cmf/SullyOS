@@ -23,9 +23,10 @@
 }
 ```
 
-每个条目有页号 `page`、左上角所在的列 `col` 和行 `row`（都从 0 开始），和一个 `id`。`id` 有三种写法：
+每个条目有页号 `page`、左上角所在的列 `col` 和行 `row`（都从 0 开始），和一个 `id`。`id` 有四种写法：
 
 - App 直接用 `AppID` 的值，比如 `"music"`、`"gallery"`。
+- 用户装的自定义 App 用 `capp:<包标识>`，比如 `"capp:demo.ledger"`，见下文「自定义 App」。
 - 组件的默认实例用 `widget:<种类>`，比如 `"widget:clock"`。这样的 id 只有八个，列在 `LAUNCHER_WIDGET` 里。旧数据里的方图 `widget:image` 已并入照片组件，见 [`launcher-widgets.md`](./launcher-widgets.md#方图并入照片组件)。
 - 从组件库加出来的组件实例用 `widget:<种类>#<后缀>`，比如 `"widget:chatPreview#k3x9a"`。写法和实例的设置存在哪见 [`launcher-widgets.md`](./launcher-widgets.md)。
 
@@ -126,13 +127,24 @@ App 图标占 1 × 1。组件的可选尺寸登记在 `utils/launcherWidgetKinds
 
 `updateTheme`（`context/OSContext.tsx`）里有一道闸 `resetLayoutsForLegacyOrder`：传进来的更新带 `launcherAppOrder` 却不带 `launcherLayouts` 时，把 `launcherLayouts` 整个清掉（两个方向都清）。恢复备份走的是 `updateTheme(备份里的主题)`，不含坐标布局的旧备份只带图标顺序；没有这道闸，本机已有的坐标布局会盖住备份里的顺序，恢复看起来没生效。桌面自己保存竖屏布局时两个键总是一起传，不受影响；备份里两个键都没有时，本机布局保持不变。
 
-用户保存的外观预设和美化分享带的是整份主题，应用时整份替换，所以布局跟着预设走：应用别人的预设，会连桌面布局一起换成预设里的；预设里没有布局，就按预设里的旧字段推出来。内置预设（`utils/builtinAppearance.ts`）是叠加在当前主题上的，本身不带布局，应用后本机布局保留。
+用户保存的外观预设和美化分享带的是整份主题，应用时整份替换，所以布局跟着预设走：应用别人的预设，会连桌面布局一起换成预设里的；预设里没有布局，就按预设里的旧字段推出来。自定义 App 的条目是例外，见下一节。内置预设（`utils/builtinAppearance.ts`）是叠加在当前主题上的，本身不带布局，应用后本机布局保留。
+
+## 自定义 App
+
+用户从应用管理装的自定义 App（[`custom-apps.md`](./custom-apps.md)），没停用的在网格里各占一格，条目 id 是 `capp:` 加包标识（`CUSTOM_APP_ENTRY_PREFIX`）。它们和内置 App 一样是 1 × 1 的图标，走同一套归一化、拖动和保存，不进底栏。`apps/Launcher.tsx` 把它们接在 `gridAppIds` 末尾，新装的按安装先后补到第一个空位。
+
+- **看不见的时候坐标原样留着。** 安装列表是异步读出来的（`utils/customApps/installed.ts`），桌面首帧还没有它们；停用的 App 不显示；卸载后再装回来要回到原来的格子。这三种情况下 `capp:` 条目都不在当前可用的 id 里，靠 `mergeLayoutForSave` 把看不见的条目原样写回。这一条对自定义 App 是硬依赖，`utils/launcherLayout.test.ts` 的「自定义 App 的条目」钉着。卸载不清布局里的条目。
+- **外观预设和美化分享不带 `capp:` 条目。** 布局存在主题里，原样分享出去等于告诉别人自己装了哪些 App。往外走的预设都经过 `exportAppearancePreset` 或 `selectBeautyShareContents`，两处都用 `withoutCustomAppEntries` 去掉两个方向布局和 `launcherAppOrder`、`launcherDockOrder` 里的 `capp:` 条目。本机保存的预设、各种备份照常带。
+- **应用别人的预设不丢自己的位置。** 预设里夹带的 `capp:` 条目不认（同样经过 `selectBeautyShareContents`）。换桌面布局时 `mergeAppliedTheme` 用 `carryCustomAppEntries` 把本机布局里的 `capp:` 条目接在预设布局后面：预设的条目先占位，自定义 App 原来的格子空着就回去，被占了补到第一个空位。预设在某个方向没存布局时，那个方向照旧从旧字段推，自定义 App 按顺序补在末尾，原来的坐标不留。
+- 图标用包里的图（只认 `data:image/` 开头的内嵌位图），没有就用名字首字，外形和内置 App 一样，由 `components/os/AppIcon.tsx` 的 `customAppIcon` 画。用户给内置 App 换图标的 `customIcons` 不管它们；自定义 App 的图标在应用管理里换，换完存在 App 自己那一行的 `icon` 里。
+- 手游、电子宠物、陪伴、家常这几套皮肤读的是内置 App 清单，没有自定义 App 的图标。美化分享的静态预览也不画本机装的 App。
 
 ## 不在这个模型里的东西
 
 - **底栏**：仍是 `launcherDockOrder`，只能在底栏内排序。
 - **自由贴纸**（`desktopDecorations`）：一层叠在网格上的装饰，按百分比定位在第 3 页（页号 2）的网格上；页数不足 3 页时叠在最后一页。
-- **其他四套皮肤的主屏**：手游、电子宠物、家常、陪伴各自渲染自己的主屏，不读这份布局。动森皮肤和默认皮肤共用这套网格。
+- **特殊主题主屏**：居家、手游、电子宠物和陪伴各自绘制首页。长按常用图标或右键调出替换面板，按皮肤和固定位置把内置 App ID 保存在 `theme.homeShortcuts`。恢复原应用时去掉该位置。可选范围、默认位置和导入白名单在 `utils/homeShortcuts.ts`。应用抽屉及角色、相机等动作保留原功能。
+- **特殊主题第二页**：`SpecialHomePages` 只在翻页后挂载 `GridLauncher`，应用集合为空。四套主题共用 `theme.homeWidgetPage`，通过 `utils/homeWidgetPage.ts` 单独读写布局、实例、已移除组件和音乐开关。它不写普通桌面的图标、底栏或上次页码。主屏左右横划进入，点「主页」、按 Esc 或在组件首尾页向外划返回。横向列表、正在整理的网格、独立手势区和弹窗优先处理自己的手势。静态预览只显示首页。
 
 ## 改桌面 DOM 前要核对的外部依赖
 
@@ -188,4 +200,4 @@ App 图标占 1 × 1。组件的可选尺寸登记在 `utils/launcherWidgetKinds
 - 文件夹。
 - 底栏和桌面之间互相拖动。
 - 拖拽边角调整组件大小。换尺寸在组件的设置面板里点选。
-- 其他四套皮肤接入这份布局。
+- 将特殊主题首页的场景或快捷入口改为自由拖动网格。

@@ -46,6 +46,26 @@ it('桌面坐标布局重排后保存，小红书的两个 App 带着原坐标�
     expect(saved.items).toContainEqual({ id: AppID.Music, page: 0, col: 2, row: 3 });
 });
 
+it('没过审的自定义 App 在 iOS 包桌面上不画，重排后带着原坐标和原顺序写回', () => {
+    // 桌面只给过审的 App 画格子（apps/Launcher.tsx），没过审的不在 gridAppIds 里
+    const gridAppIds = INSTALLED_APPS.map(app => app.id).filter(id => !DOCK_APPS.includes(id));
+    const customEntry = 'capp:test.ledger';
+    const stored = {
+        items: [
+            { id: AppID.Music, page: 0, col: 0, row: 3 },
+            { id: customEntry, page: 1, col: 2, row: 4 },
+        ],
+    };
+    const { layout } = resolveLauncherLayout({ launcherLayouts: { portrait: stored } }, 'portrait', gridAppIds);
+    expect(layout.items.map(item => item.id)).not.toContain(customEntry);
+    const edited = moveLayoutItem(layout, AppID.Music, { page: 0, col: 2, row: 3 }, 'portrait')!;
+    const saved = mergeLayoutForSave(edited, stored, [...availableLauncherWidgets({}), ...gridAppIds], 'portrait', launcherWidgetKinds({}));
+    expect(saved.items).toContainEqual({ id: customEntry, page: 1, col: 2, row: 4 });
+
+    const order = [AppID.Music, customEntry, AppID.Gallery];
+    expect(launcherOrderForSave([AppID.Gallery, AppID.Music], order)).toEqual([AppID.Gallery, customEntry, AppID.Music]);
+});
+
 it('改快捷导航的一格，其余指向 iOS 包没有的入口的格子原样写回', () => {
     const stored = [
         { appId: AppID.XhsFreeRoam, characterId: 'c1', targetName: '小白' },

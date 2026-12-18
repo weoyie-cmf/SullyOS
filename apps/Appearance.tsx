@@ -29,6 +29,7 @@ import { readShareFile } from '../utils/pngShare';
 import BeautyShareChannel from '../components/appearance/BeautyShareChannel';
 import { BeautyContentsDialog } from '../components/share/BeautyShareContents';
 import { presetSelectionAnalytics, type BeautyShareSelection } from '../utils/beautyShareContents';
+import { homeWidgetPatch, isSpecialHome } from '../utils/homeWidgetPage';
 import { hasBeautyReceiveRequest,hasBeautyLibraryRequest } from '../utils/beautyNavigation';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import Switch from '../components/os/Switch';
@@ -519,7 +520,7 @@ const Appearance: React.FC = () => {
   const [reducedBlurOn, setReducedBlurOn] = useState(getReducedBlurPreference);
   // 开关关着、减弱样式却已生效 = 浏览器或系统设置自动关掉了模糊，这时开关不改变画面。
   const reducedBlurAuto = useReducedBlur() && !reducedBlurOn;
-  // 存储用量面板的「管理字体」会带 entryId: 'fonts' 打开外观：落在系统主题页并滚到全局字体。
+  // 设置「使用情况」页里存储用量面板的「管理」会带 entryId: 'fonts' 打开外观：落在系统主题页并滚到全局字体。
   useAppShortcut(ShortcutAppID.Appearance, intent => {
       if (intent.entryId === 'fonts') { setActiveTab('theme'); setFontMode('local'); setFontEntry('storage'); setScrollToFonts(true); return; }
       setActiveTab((intent.entryId || 'theme') as typeof activeTab);
@@ -860,6 +861,7 @@ const Appearance: React.FC = () => {
   // 壁纸处理：进入动森前备份用户原壁纸（data URI 存 IndexedDB，渐变/URL 存 localStorage），
   // 切回默认时还原，避免覆盖用户自己设的桌面壁纸。
   const ACNH_WP_BACKUP_KEY = 'acnh_wallpaper_backup';
+  const specialHome = isSpecialHome(theme.skin);
   const currentDesktopSkinId = theme.skin && theme.skin !== 'default'
       ? theme.skin
       : theme.desktopVariant === 'nostalgia' ? 'nostalgia' : 'default';
@@ -1349,16 +1351,19 @@ const Appearance: React.FC = () => {
                     <div className="flex items-center justify-between mb-4">
                         <div className="text-sm font-medium text-slate-700">显示音乐组件</div>
                         <Switch
-                            checked={theme.launcherMusicVisible !== false}
+                            checked={(specialHome ? theme.homeWidgetPage?.launcherMusicVisible : theme.launcherMusicVisible) !== false}
                             aria-label="显示音乐组件"
-                            onChange={next => updateTheme({ launcherMusicVisible: next })}
+                            onChange={next => {
+                                const patch = { launcherMusicVisible: next };
+                                updateTheme(specialHome ? homeWidgetPatch(theme, patch) : patch);
+                            }}
                             className="ml-3"
                         />
                     </div>
                     <div className="flex items-center justify-between">
                         <div>
                             <div className="text-sm font-medium text-slate-700">音乐卡片浅色系</div>
-                            <div className="text-[10px] text-slate-400 mt-0.5">桌面上的「正在播放」卡片改用浅色样式。仅默认皮肤生效。</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">桌面上的「正在播放」卡片改用浅色样式。自带固定配色的卡片不受影响。</div>
                         </div>
                         <Switch
                             checked={!!theme.nowPlayingWidgetLight}

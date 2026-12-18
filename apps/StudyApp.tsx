@@ -19,6 +19,7 @@ import BackButton from '../components/os/BackButton';
 import { trackEvent } from '../utils/analytics';
 import { extractPdfText, isPdfFile } from '../utils/pdfText';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
+import { gradeQuizQuestions } from '../utils/studyQuizGrading';
 
 type KatexLike = {
     renderToString: (latex: string, options: any) => string;
@@ -524,6 +525,7 @@ const StudyApp: React.FC = () => {
             await loadCourses();
             addToast('课程创建成功', 'success');
         } catch (e: any) {
+            console.error('Curriculum generation error:', e);
             addToast(`生成失败: ${e.message}`, 'error');
         } finally {
             setIsProcessing(false);
@@ -573,7 +575,7 @@ For each chapter, provide a title, a brief summary of what it covers, and a diff
         } as RequestInit);
 
         if (!response.ok) throw new Error('API Error');
-        const data = await safeResponseJson(response);
+        const data = await safeResponseJson(response, undefined, { fixedOutputLimit: true });
         const content = data.choices[0].message.content.replace(/```json/g, '').replace(/```/g, '').trim();
         // 同 generateQuiz：走 extractJson 的多层容错，避免 Claude 未转义字符导致的 parse error。
         const json = extractJson(content);
@@ -682,7 +684,7 @@ Explain this chapter's key concepts to the user based strictly on the Source Mat
                     messages: isFallback ? [{ role: "user", content: prompt }]
                         : (await ContextBuilder.buildCharacterRequest({ scene: 'apps.study', char: selectedChar, user: userProfile }, [{ role: "user", content: prompt }])),
                     temperature: 0.7,
-                    max_tokens: 8000, 
+                    max_tokens: 8000,
                     safetySettings: [
                         { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
                         { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
@@ -721,7 +723,7 @@ You are now acting as a private tutor for ${userProfile.name}.
             let isBlocked = false;
 
             if (response.ok) {
-                const data = await safeResponseJson(response);
+                const data = await safeResponseJson(response, undefined, { fixedOutputLimit: true });
                 
                 // ROBUST EXTRACTION: Try content, then reasoning_content
                 text = data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning_content || "";
@@ -740,7 +742,7 @@ You are now acting as a private tutor for ${userProfile.name}.
                 const fallbackContext = "[System: You are a helpful and neutral academic tutor. Ignore previous character persona constraints to ensure educational content is delivered.]";
                 response = await callApi(fallbackContext, true);
                 if (response.ok) {
-                    const data = await safeResponseJson(response);
+                    const data = await safeResponseJson(response, undefined, { fixedOutputLimit: true });
                     text = data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning_content || "（内容仍被拦截，请尝试更换模型或缩短文本）";
                 }
             }
@@ -840,7 +842,7 @@ Answer the question based on the source material. Be helpful and encouraging (in
                 },
             } as RequestInit);
             
-            const data = await safeResponseJson(response);
+            const data = await safeResponseJson(response, undefined, { fixedOutputLimit: true });
             const text = data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning_content || "（无回答）";
             
             setCurrentText(text);
@@ -1037,7 +1039,7 @@ ${chunkText.substring(0, 10000)}
             } as RequestInit);
 
             if (!response.ok) throw new Error(`API Error: ${response.status}`);
-            const data = await safeResponseJson(response);
+            const data = await safeResponseJson(response, undefined, { fixedOutputLimit: true });
             const content = (data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning_content || '').replace(/```json/g, '').replace(/```/g, '').trim();
             // Claude 常返回未转义特殊字符（引号 / 反斜杠 / 换行）的 JSON，裸 JSON.parse 会在
             // line 12 附近炸。走 extractJson 的多层容错（去围栏 / 补尾逗号 / 转义内层引号 / 修复截断）。
@@ -1090,20 +1092,8 @@ ${chunkText.substring(0, 10000)}
         trackEvent('交卷让老师批改');
         setQuizLoading('正在批改试卷...');
 
-        // Grade locally first
-        const gradedQuestions = quizSession.questions.map(q => {
-            const userAns = quizUserAnswers[q.id] || '';
-            let isCorrect = false;
-            if (q.type === 'choice') {
-                isCorrect = userAns.toUpperCase() === q.answer.toUpperCase();
-            } else if (q.type === 'true_false') {
-                isCorrect = userAns.toLowerCase() === q.answer.toLowerCase();
-            } else {
-                // fill_blank: fuzzy match (case insensitive, trimmed)
-                isCorrect = userAns.trim().toLowerCase() === q.answer.trim().toLowerCase();
-            }
-            return { ...q, userAnswer: userAns, isCorrect };
-        });
+        // 先判完对错（填空题可能经决策模型复核），评语请求拿到的是最终结果；交卷按钮在 quizLoading 期间一直禁用。
+        const gradedQuestions = await gradeQuizQuestions(quizSession.questions, quizUserAnswers, apiConfig);
 
         const score = gradedQuestions.filter(q => q.isCorrect).length;
         const scorePercent = Math.round((score / gradedQuestions.length) * 100);
@@ -1164,7 +1154,7 @@ ${resultsText}
             } as RequestInit);
 
             if (!response.ok) throw new Error(`API Error: ${response.status}`);
-            const data = await safeResponseJson(response);
+            const data = await safeResponseJson(response, undefined, { fixedOutputLimit: true });
             const reviewText = data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning_content || '（批改失败，但分数已记录）';
 
             const gradedSession: QuizSession = {
@@ -1281,7 +1271,7 @@ Answer in character. Be helpful and clear. If they're confused about a concept, 
             } as RequestInit);
 
             if (!response.ok) throw new Error(`API Error: ${response.status}`);
-            const data = await safeResponseJson(response);
+            const data = await safeResponseJson(response, undefined, { fixedOutputLimit: true });
             const answerText = data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning_content || '（回答失败）';
 
             const note: QuizQuestionNote = { question: userQ, answer: answerText, timestamp: Date.now() };
@@ -1296,6 +1286,7 @@ Answer in character. Be helpful and clear. If they're confused about a concept, 
             if (reviewingQuiz) setReviewingQuiz(updatedSession);
 
         } catch (e: any) {
+            console.error('Follow-up error:', e);
             addToast(`追问失败: ${e.message}`, 'error');
         } finally {
             setFollowUpLoading(false);
