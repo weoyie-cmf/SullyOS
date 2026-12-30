@@ -1,7 +1,7 @@
 /**
  * Pixel Home — 像素家园主入口
  *
- * 管理4个子视图：俯瞰地图、单房间编辑、资产生成器、资产仓库
+ * 管理5个子视图：俯瞰地图、单房间编辑、资产仓库（含工坊）、捏人、记忆潜行
  * 处理资产替换/添加流程
  */
 
@@ -9,12 +9,11 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useOS } from '../../context/OSContext';
 import type { PixelHomeState, PixelHomeViewMode, PixelAsset, PlacedFurniture } from './types';
 import type { MemoryRoom } from '../../utils/memoryPalace/types';
-import { getOrCreateHomeState, PixelLayoutDB, PixelAssetDB } from './pixelHomeDb';
+import { getOrCreateHomeState, PixelLayoutDB, PixelAssetDB, pixelCharKey, pixelHomeThemeKey } from './pixelHomeDb';
 import { ROOM_META } from './roomTemplates';
 import { downloadPreset, importPreset, readFileAsText } from './presetManager';
 import PixelHomeMap from './PixelHomeMap';
 import PixelRoomEditor from './PixelRoomEditor';
-import PixelAssetGenerator from './PixelAssetGenerator';
 import AssetLibrary from './AssetLibrary';
 import PixelCharEditor from './PixelCharEditor';
 import MemoryDiveMode from './MemoryDiveMode';
@@ -62,7 +61,6 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
   const [pixelUserSprite, setPixelUserSprite] = useState<string | null>(null);
   /** 打开捏人界面时编辑的是"角色"还是"用户自己" */
   const [editorTarget, setEditorTarget] = useState<'char' | 'user'>('char');
-  const [lastDiveResult, setLastDiveResult] = useState<DiveResult | null>(null);
 
   const pendingSlotRef = useRef<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -75,11 +73,11 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
         const [state, allAssets, savedChar, savedUser, savedTheme] = await Promise.all([
           getOrCreateHomeState(charId),
           PixelAssetDB.getAll(),
-          DB.getAsset(`pixel_char_${charId}`),
+          DB.getAsset(pixelCharKey(charId)),
           // 用户自己的像素小人是全局的，所有角色/房间共享
           DB.getAsset(`pixel_char_user`),
           // 家园主题色按角色保存
-          DB.getAsset(`pixel_home_theme_${charId}`),
+          DB.getAsset(pixelHomeThemeKey(charId)),
         ]);
         if (!cancelled) {
           if (savedTheme) {
@@ -119,7 +117,7 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
         setPixelUserSprite(imageUri);
         addToast?.('你的像素形象已保存', 'success');
       } else {
-        await DB.saveAsset(`pixel_char_${charId}`, JSON.stringify(cfg));
+        await DB.saveAsset(pixelCharKey(charId), JSON.stringify(cfg));
         setPixelCharConfig(cfg);
         setPixelCharSprite(imageUri);
         addToast?.(`${charName}的像素形象已保存`, 'success');
@@ -160,7 +158,6 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
   const handleDiveExit = useCallback((result: DiveResult | null) => {
     setViewMode('map');
     if (result) {
-      setLastDiveResult(result);
       const primaryBuff = result.buffs[0];
       if (primaryBuff) {
         addToast?.(`记忆潜行结束！获得「${primaryBuff.label}」+${primaryBuff.value}`, 'success');
@@ -297,13 +294,12 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
       {/* 顶部导航（潜行模式下隐藏，由 MemoryDiveMode 自带头部）。
           顶栏和页签沿用记忆宫殿的浅色样式，切到「像素家园」时头部不跟着换皮；深色只留给下面的像素画面 */}
       {viewMode !== 'dive' && <div
-        className="shrink-0 flex items-center justify-between px-4 pb-2 bg-[#faf5ff]"
-        style={{ paddingTop: 'max(3rem, var(--chrome-top))' }}
+        className="sully-side-bleed shrink-0 flex short-kb:hidden items-center justify-between px-4 pt-[max(3rem,var(--chrome-top))] pb-2 bg-[#faf5ff] short:pt-[var(--chrome-top)] short:pb-0"
       >
         <BackButton
           onClick={() => {
             if (viewMode === 'map') { onBack(); return; }
-            // 仓库若是从房间中"添加/替换家具"进入的，应回到房间；其它（全局仓库/工坊/捏人/单房间编辑）一律回地图
+            // 仓库若是从房间中"添加/替换家具"进入的，应回到房间；其它（全局仓库/捏人/单房间编辑）一律回地图
             if (viewMode === 'library' && pendingSlotRef.current) {
               pendingSlotRef.current = null;
               setViewMode('room');
@@ -317,26 +313,25 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
         <span className="font-bold text-slate-800 text-[15px] tracking-wide truncate px-2">
           {viewMode === 'map' && `${charName} 的记忆宫殿`}
           {viewMode === 'room' && getRoomDisplayName(selectedRoom)}
-          {viewMode === 'generator' && '像素工坊'}
           {viewMode === 'library' && (pendingSlotRef.current === '__add__' ? '选择要放置的家具' : pendingSlotRef.current ? '选择替换素材' : '仓库 / 工坊')}
           {viewMode === 'charEditor' && (editorTarget === 'user' ? '捏我自己' : `捏${charName}`)}
         </span>
         <div className="w-8" />
       </div>}
-      {viewMode === 'map' && navigation && <div className="shrink-0 px-4 pb-1 bg-[#faf5ff]">{navigation}</div>}
+      {viewMode === 'map' && navigation && <div className="sully-side-bleed shrink-0 px-4 pb-1 bg-[#faf5ff]">{navigation}</div>}
 
-      {/* 主内容区 */}
-      <div className="flex-1 overflow-hidden relative">
+      {/* 主内容区：地图、房间和潜行的画面铺到屏幕边，它们自己让开左右刘海 */}
+      <div className={`flex-1 overflow-hidden relative -ml-[var(--safe-left,0px)] -mr-[var(--safe-right,0px)] ${viewMode === 'map' || viewMode === 'room' || viewMode === 'dive' ? '' : 'sully-side-inset'}`}>
         {viewMode === 'map' && (
           <PixelHomeMap homeState={homeState} assets={assets}
             charSprite={pixelCharSprite || charAvatar} userName={userName} onEnterRoom={handleEnterRoom}
             onUpdateTheme={async theme => {
               setHomeState(prev => prev ? { ...prev, theme } : prev);
-              try { await DB.saveAsset(`pixel_home_theme_${charId}`, JSON.stringify(theme)); } catch {}
+              try { await DB.saveAsset(pixelHomeThemeKey(charId), JSON.stringify(theme)); } catch {}
             }} />
         )}
         {viewMode === 'room' && (
-          <PixelRoomEditor charId={charId} charName={charName}
+          <PixelRoomEditor charId={charId}
             charSprite={pixelCharSprite || charAvatar} userName={userName}
             roomId={selectedRoom} layout={homeState.rooms.find(r => r.roomId === selectedRoom)!}
             assets={assets} onUpdate={handleRoomUpdate} onOpenLibrary={handleOpenLibrary} />
@@ -350,9 +345,6 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
             onSave={handleSaveChar}
             onCancel={() => setViewMode('map')}
           />
-        )}
-        {viewMode === 'generator' && (
-          <PixelAssetGenerator onGenerated={handleAssetsChanged} />
         )}
         {viewMode === 'library' && (
           <AssetLibrary assets={assets} onChanged={handleAssetsChanged}
@@ -376,7 +368,7 @@ const PixelHomeView: React.FC<Props> = ({ charId, charName, charAvatar, userName
 
       {/* 底部工具栏 */}
       {viewMode === 'map' && (
-        <div className="shrink-0 bg-slate-800/90 backdrop-blur-sm border-t border-slate-700/50" style={{ paddingBottom: 'var(--safe-bottom, 0px)' }}>
+        <div className="sully-side-bleed shrink-0 bg-slate-800/90 backdrop-blur-sm border-t border-slate-700/50" style={{ paddingBottom: 'var(--safe-bottom, 0px)' }}>
           <div className="flex items-center justify-around px-4 py-2">
             <BottomTab label="家园" active onClick={() => setViewMode('map')} />
             <BottomTab label="🌀潜行" onClick={handleEnterDive} />

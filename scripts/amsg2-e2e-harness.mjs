@@ -184,8 +184,6 @@ globalThis.fetch = async (input, init = {}) => {
       const toolText = req.messages.filter((m) => m.role === 'tool').map((m) => String(m.content)).join('\n');
       const m = toolText.match(/HARNESS-MCP-\w+/);
       content = `拿到了，暗号是 ${m ? m[0] : '（没找到）'}。`;
-    } else if (all.includes('FROZEN_char-frozen')) {
-      content = '冻结提示词兜底照发成功。';
     } else if (all.includes('FIREPACK_FRESH_char-force')) {
       content = '闹钟型强制发送，正在聊天也照发。';
     } else if (all.includes('FIREPACK_FRESH_char-anchor')) {
@@ -342,7 +340,7 @@ const authedHeaders = (extra = {}) => ({
 });
 // 复刻 activeMsgClient.fetchWithAuth + encryptPayload 的排程调用
 async function scheduleTask(payload) {
-  const encrypted = await client._encrypt(JSON.stringify(payload));
+  const encrypted = await client.encryptPayload(payload);
   const res = await realFetch(`${BASE}/schedule-message`, {
     method: 'POST',
     headers: authedHeaders({
@@ -363,7 +361,7 @@ async function listAllTasks() {
   });
   const json = await res.json();
   if (!json.success) throw new Error('messages failed: ' + JSON.stringify(json.error));
-  const data = json.encrypted === true ? await client._decrypt(json.data) : json.data;
+  const data = json.encrypted === true ? await client.decryptPayload(json.data) : json.data;
   return data;
 }
 async function cancelTask(uuid) {

@@ -1,8 +1,8 @@
 import {AppID,type ApiPreset,type APIConfig,type CharacterProfile,type UserProfile,type RealtimeConfig} from '../../types';
 import {INSTALLED_APPS} from '../../constants';
 import {DB} from '../db';
-import {pickDialogueApi,resolveDialogueApi} from '../characterApi';
-import {canCharSeeUserListening} from '../context';
+import {pickDialogueApi,resolveAppDialogueApi} from '../characterApi';
+import {withReasoningEffort} from '../reasoningEffort';
 import {loadMusicPlaybackSnapshot} from '../../context/MusicContext';
 import {safeFetchJson,extractJson} from '../safeApi';
 import {MIN_FIXED_OUTPUT_TOKENS} from '../outputLimit';
@@ -14,33 +14,9 @@ export const appLabel=(id:AppID)=>INSTALLED_APPS.find(app=>app.id===id)?.name ||
 export function cleanSummary(value:string){
     return value.replace(/(?:https?:\/\/|www\.)\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:sk-|AIza|eyJ|gh[pousr]_|github_pat_|Bearer\s+)\S+|[A-Za-z0-9_+/=-]{20,}/gi,'…').replace(/\s+/g,' ').trim();
 }
-export function blocked(app:AppID,state:Pick<PetState,'muted'>,locked=false,doc=document){
-    const passwordShown=Array.from(doc.querySelectorAll?.('input[type=password],input[autocomplete=one-time-code]') || []).some(el=>el.getClientRects().length>0);
-    return passwordShown || locked || doc.hidden || state.muted.includes(app) || !!doc.querySelector('dialog[open], [data-app-lock-screen], [data-pet-private], input[type=password]:focus, [autocomplete=one-time-code]:focus');
-}
-export function screenSummary(app:AppID,state:PetState,chars:CharacterProfile[],activeName:string){
-    if(chars.some(c=>isSelfPet(c.id))||blocked(app,state))return null;
-    const music=loadMusicPlaybackSnapshot();
-    const label=appLabel(app);
-    // Only app-authored semantic labels can leave this view. Never traverse form or chat text.
-    const scene=document.querySelector<HTMLElement>('[data-pet-scene]')?.dataset.petScene;
-    let excerpt='';
-    if(app===AppID.FriendFeed){
-        const text=document.querySelector<HTMLElement>('.friend-feed [data-pet-public-excerpt]');
-        if(text){
-            const box=text.getBoundingClientRect();
-            const y=Math.max(0,box.top)+4;
-            if(y<Math.min(innerHeight,box.bottom) && text.contains(document.elementFromPoint(box.left+box.width/2,y))){
-                const paragraph=text.textContent?.split('\n')[0] || '';
-                if(!/密码|密钥|验证码|救援码|恢复码|口令|token|password|api.?key|secret/i.test(paragraph))excerpt=cleanSummary(paragraph).slice(0,90);
-            }
-        }
-    }
-    const detail=app===AppID.Settings?'调整系统设置':app===AppID.Chat?'私聊对象 '+activeName:
-        app===AppID.CheckPhone?(scene || '在挑选手机'):scene || '';
-    const song=music?.playing && music.current && chars.every(c=>canCharSeeUserListening(c,{songName:music.current!.name},music.listeningTogetherWith.includes(c.id)))?music.current.name:'';
-    // 当前时间和互动间隔只允许私聊上下文按角色开关附加。
-    return cleanSummary([label,detail,excerpt,song && '在听 '+song].filter(Boolean).join(' · ')).slice(0,400);
+export function blocked(app:AppID,state:Pick<PetState,'muted'>){
+    const passwordShown=Array.from(document.querySelectorAll?.('input[type=password],input[autocomplete=one-time-code]') || []).some(el=>el.getClientRects().length>0);
+    return passwordShown || document.hidden || state.muted.includes(app) || !!document.querySelector('dialog[open], [data-app-lock-screen], [data-pet-private], input[type=password]:focus, [autocomplete=one-time-code]:focus');
 }
 import type {Slot} from './preset';
 export type {Slot} from './preset';
@@ -48,7 +24,7 @@ import {readSlot} from './preset';
 export {readSlot,saveSlot} from './preset';
 export function effectivePetApi(slot:Slot|null,presets:ApiPreset[],global:APIConfig,char:CharacterProfile){
     const preset=slot?.presetId && presets.find(p=>p.id===slot.presetId);
-    return resolveDialogueApi(global,isSelfPet(char.id)?undefined:char,preset?pickDialogueApi(preset.config):slot?.config,presets);
+    return resolveAppDialogueApi(global,isSelfPet(char.id)?undefined:char,preset?pickDialogueApi(preset.config):slot?.config,presets);
 }
 export function parseLines(raw:string,chars:Pick<CharacterProfile,'id'|'name'>[]):Line[]{
     const body=splitInlineThinking(raw).content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,'');
@@ -126,9 +102,11 @@ export async function comment(lead:CharacterProfile,user:UserProfile,api:APIConf
         method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.apiKey},signal,
         // 上限写死、用户调不了；不低于 MIN_FIXED_OUTPUT_TOKENS，给带思考的模型留余地，短评长短靠提示词约束
         __sullyFixedOutputLimit:true,
-        body:JSON.stringify({model:config.model,messages,stream:!!config.stream,max_tokens:MIN_FIXED_OUTPUT_TOKENS}),
+        // 用户手动发起的，气泡或弹窗里会写明原因
+        __sullyShownInPlace:!automatic,
+        body:JSON.stringify(withReasoningEffort({model:config.model,messages,stream:!!config.stream,max_tokens:MIN_FIXED_OUTPUT_TOKENS},config)),
     },0,60000,meta);
     const lines=parseLines(readAssistantMessage(data?.choices?.[0]?.message).content,[lead]).slice(0,1);
-    if(!lines.length)throw Error('没有收到角色的短评');
+    if(!lines.length)throw Error('未收到角色的短评');
     return lines;
 }

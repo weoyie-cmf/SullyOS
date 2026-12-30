@@ -3,6 +3,7 @@ import React, {act} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {SARFamiliarityDialog} from '../apps/vrWorld/SARFamiliarityDialog';
+import {SARDialogueWindow,visibleDialogueChoices} from '../apps/vrWorld/SARDialogueWindow';
 import {createFishingMarketState, saveFishingMarketState, type FishingMarketState} from './vrWorld/fishingMarket';
 import {familiarityScenes} from './vrWorld/sarFamiliarity/catalog';
 import {freshFamiliarity} from './vrWorld/sarFamiliarity/storageTypes';
@@ -20,6 +21,34 @@ beforeEach(()=>{
     container=document.createElement('div');document.body.append(container);root=createRoot(container);
 });
 afterEach(()=>{act(()=>root.unmount());container.remove();});
+
+it('shows the question alone on every visit, including guides without a next line',()=>{
+    const onChoose=vi.fn(),onClose=vi.fn();
+    const show=(stepKey:string,text:string)=>act(()=>root.render(React.createElement(SARDialogueWindow,{npc:'aiven',label:'与艾文交谈',stepKey,text,onClose,choices:React.createElement('button',{type:'button',onClick:()=>onChoose(stepKey)},'换个话题')})));
+    const bubble=()=>container.querySelector<HTMLButtonElement>('.srf-bubble')!;
+    const choose=(text:string)=>act(()=>Array.from(container.querySelectorAll('button')).find(button=>button.textContent===text)!.click());
+    const reveal=()=>{
+        expect(visibleDialogueChoices()).toEqual([]);
+        expect(bubble().textContent).toContain('点击查看选项');
+        const line=container.querySelector('.srf-line')!;
+        const question=line.textContent;
+        act(()=>bubble().click());
+        expect(container.querySelector('.srf-line')).toBe(line);
+        expect(line.textContent).toBe(question);
+        expect(bubble().disabled).toBe(true);
+        expect(onChoose).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    };
+    show('start','这里的水很安静。');
+    reveal();
+    show('fishing','鱼和漂来的东西都可以收起来。');
+    reveal();
+    show('start','这里的水很安静。');
+    reveal();
+    choose('换个话题');
+    expect(onChoose.mock.calls).toEqual([['start']]);
+});
+
 const render=()=>root.render(React.createElement(SARFamiliarityDialog,{npc:'caian',onClose:()=>{},onEditUserChibi:()=>{}}));
 const withCursor=(sceneId:string,nodeId:string,line:number):FishingMarketState=>{
     const state={...createFishingMarketState(17),sarFamiliarity:freshFamiliarity()};
@@ -34,7 +63,7 @@ it('does not flash an old guest while the interrupted conversation is being rest
     let ready!:(state:FishingMarketState)=>void;visit.mockImplementation(()=>new Promise(resolve=>{ready=resolve;}));
     await act(async()=>render());
     // Commerce preparation can publish the old save before visitFamiliarity resets it.
-    await act(async()=>{saveFishingMarketState(old);window.dispatchEvent(new Event('storage'));});
+    await act(async()=>{saveFishingMarketState(old);});
     expect(container.querySelector('.cast-aiven')).toBeNull();
     expect(container.querySelector('.srf-line')?.textContent).toBe('正在走进活动室…');
     await act(async()=>ready(withCursor(scene.id,scene.start,0)));

@@ -5,7 +5,7 @@ import type { BackupMissingAsset } from './backupMissingAssets';
 import { isUnreadableRecordError, recoverCharacterFromSafetySnapshot } from './characterSafetySnapshots';
 import { isLargeValueReadError } from './indexedDbRead';
 import { generateAvatar } from './defaultAvatar';
-import { listUserSpaces, spaceDatabaseName, type UserSpace } from './userSpaces';
+import { listUserSpaces, prepareSpaceDocuments, spaceDatabaseName, type UserSpace } from './userSpaces';
 
 /**
  * 数据库故障页及设置「紧急抢救导出」。
@@ -45,7 +45,6 @@ export interface DatabaseRescueResult {
   missingAssets: BackupMissingAsset[];
   failedSections: string[];
   summaryText: string;
-  reportText: string;
 }
 
 const KEY_BATCH_LIMIT = 200;
@@ -280,7 +279,7 @@ function buildRescueReportText(
     for (const c of healedCharacters) lines.push(`- 用户「${c.spaceName}」→ ${c.name} (${c.charId})`);
   }
   if (placeholderCharacters.length) {
-    lines.push('', '【已生成同编号占位壳的角色（恢复后聊天记录与记忆仍归在其名下，请手动补回人设）】');
+    lines.push('', '【已生成同编号占位档案的角色（恢复后聊天记录与记忆仍归在其名下，请手动补回人设）】');
     for (const c of placeholderCharacters) lines.push(`- 用户「${c.spaceName}」→ ${c.name} (${c.charId})`);
   }
   if (skippedRecords.length) {
@@ -307,7 +306,7 @@ function buildSummaryBanner(
   const parts: string[] = ['已打包所选范围内可读取的存档。'];
   if (healedCount > 0) parts.push(`其中 ${healedCount} 个无法读取的角色档案已用本机安全快照替代。`);
   if (placeholderCount > 0) {
-    parts.push(`有 ${placeholderCount} 个角色档案因本次无法读取已自动生成同编号占位档案，导回后聊天记录与记忆仍归在该角色名下，补回人设即可继续对话。`);
+    parts.push(`有 ${placeholderCount} 个角色档案因本次无法读取已自动生成同编号占位档案，导入后聊天记录与记忆仍归在该角色名下，补回人设即可继续对话。`);
   }
   const otherSkipped = Math.max(0, skippedCount - placeholderCount) + unreadableBlobCount;
   if (otherSkipped > 0) {
@@ -325,6 +324,11 @@ export async function exportDamagedDatabaseRescue(
   const skippedRecords: RescueSkippedRecord[] = [];
   const unreadableBlobIds = new Set<string>();
   const failedSections: string[] = [];
+  // 主库故障可能发生在设置载入之前。抢救时只读已有文档和旧键，不触发迁移。
+  if (!options && typeof window !== 'undefined') {
+    try { await prepareSpaceDocuments([], true); }
+    catch { failedSections.push('本机设置与应用存档库未能读取，已保留能读取的旧设置'); }
+  }
   let missingAssets: BackupMissingAsset[] = [];
   // 同一空间在预扫描与正式写页都会过一遍 characters，缓存快照恢复与占位结果避免重复处理。
   const healedCache = new Map<string, CharacterProfile>();
@@ -534,7 +538,7 @@ export async function exportDamagedDatabaseRescue(
     },
     extraFiles: writtenRows => {
       if (writtenRows <= placeholderCharacters.length) {
-        throw new Error('本次没有读到可抢救的原始记录，已停止生成备份。请保留现有数据和旧备份，重新打开后重试。');
+        throw new Error('本次未读取到可抢救的原始记录，已停止生成备份。请保留现有数据和旧备份，重新打开后重试。');
       }
       const blobs = [...unreadableBlobIds];
       const reportText = buildRescueReportText(healedCharacters, placeholderCharacters, skippedRecords, blobs, failedSections);
@@ -565,7 +569,6 @@ export async function exportDamagedDatabaseRescue(
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const fileName = `Sully_Rescue_Backup_${stamp}.zip`;
   const blobs = [...unreadableBlobIds];
-  const reportText = buildRescueReportText(healedCharacters, placeholderCharacters, skippedRecords, blobs, failedSections);
   const summaryText = buildSummaryBanner(
     healedCharacters.length,
     placeholderCharacters.length,
@@ -585,6 +588,5 @@ export async function exportDamagedDatabaseRescue(
     summaryText: healedCharacters.length || placeholderCharacters.length || skippedRecords.length || blobs.length || missingAssets.length || failedSections.length
       ? `${summaryText}抢救包不完整，请保留原数据和旧备份，优先迁入独立用户核对。`
       : summaryText,
-    reportText,
   };
 }

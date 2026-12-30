@@ -3,20 +3,20 @@ import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, Message, StoryTheaterPreset, UserProfile } from '../types';
 import { STORY_PRESET_SIMPLE_CHOICES } from '../components/date/story/StoryPresetMaker';
 import {
-    appendStoryAffinityInput,
     appendStoryAffinityInputs,
     appendStoryUserTurn,
     applyStoryPresetChoice,
     BUILTIN_NIGHT_SCREENING_PRESET,
     buildStoryMiniTheaterReminder,
     buildStoryActorMemoryEnvelope,
+    frameStoryBackground,
+    storyActorContextLimit,
     buildStoryArchiveMemoryEnvelope,
     buildStoryAffinityAwarenessReminder,
     buildStoryBackstageAftermathReminder,
     buildStoryIdentityGuard,
     buildStoryPrefillInstruction,
     buildStoryMultiAffinityGuide,
-    buildStoryWorldbookScanMessages,
     compileStoryPreset,
     prepareStoryGenerationSettings,
     reconcileStoryAffinityScores,
@@ -25,7 +25,6 @@ import {
     hasStoryTheaterParticipant,
     dedupeTheaterWorldbooks,
     describeEmptyStoryCompletion,
-    describeStoryApiError,
     getStoryPresetPromptGroups,
     getActiveStoryMiniTheaterPrompt,
     getPendingStoryRetryInput,
@@ -49,26 +48,19 @@ import {
 } from './storyTheater';
 
 describe('剧情接口报错诊断', () => {
-    it('保留上游 400 的具体原因', () => {
-        expect(describeStoryApiError(400, { error: { message: 'context_length_exceeded: maximum 32768' } }))
-            .toBe('API Error 400：context_length_exceeded: maximum 32768');
-        expect(describeStoryApiError(400, { error: '最后一条消息必须是 user' }))
-            .toBe('API Error 400：最后一条消息必须是 user');
-    });
-
     it('只在上游明确拒绝末条角色时建议 400 兼容模式', () => {
         expect(isStoryUserLastCompatibilityError('API Error 400: final message role must be user')).toBe(true);
         expect(isStoryUserLastCompatibilityError('API Error 400：最后一条消息必须是 user')).toBe(true);
         expect(isStoryUserLastCompatibilityError('API Error 400: context_length_exceeded')).toBe(false);
     });
 
-    it('空正文会暴露 finish_reason，而不是统一叫用户盲目重试', () => {
+    it('空正文按原因分别说明，不把 finish_reason 字段给用户看', () => {
         expect(describeEmptyStoryCompletion({ choices: [{ finish_reason: 'length', message: { content: '' } }] }))
             .toContain('已用完输出额度');
         expect(describeEmptyStoryCompletion({ choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }))
             .toContain('内容过滤');
         expect(describeEmptyStoryCompletion({ choices: [{ finish_reason: 'stop', message: { content: '' } }] }))
-            .toContain('finish_reason=stop');
+            .toBe('未生成正文：接口返回了空内容，请重试');
     });
 });
 
@@ -94,6 +86,13 @@ describe('剧情原文导出', () => {
 });
 
 describe('多人剧情记忆的人称与归属', () => {
+    it('按角色限定外部原文，并标明剧情时间和知情范围优先', () => {
+        expect([undefined, 0, -1, 2.8, 501].map(storyActorContextLimit)).toEqual([100, 0, 0, 2, 500]);
+        const prompt = frameStoryBackground('阿云', '昨天的暗号是青梅伞');
+        expect(prompt).toContain('阿云 · 日常背景开始');
+        expect(prompt).toContain('本分支各人物的知情范围');
+        expect(prompt).toContain('昨天的暗号是青梅伞\n【阿云 · 日常背景结束');
+    });
     it('把每位角色的召回包进具名专属信封，并阻止把“你”重绑定到面具', () => {
         const result = buildStoryActorMemoryEnvelope('林星', '我记得你那天留下了伞。', '条条', 'Noir');
 
@@ -199,8 +198,8 @@ describe('糯米机原生剧情预设边界', () => {
     });
 
     it('拒绝其它应用的 prompt/completion JSON', () => {
-        expect(() => parseStoryTheaterPreset(JSON.stringify({ prompts: [], prompt_order: [] }), 'foreign.json')).toThrow('只接受糯米机剧情预设');
-        expect(() => parseStoryTheaterPreset(JSON.stringify({ model: 'x', messages: [] }), 'completion.json')).toThrow('只接受糯米机剧情预设');
+        expect(() => parseStoryTheaterPreset(JSON.stringify({ prompts: [], prompt_order: [] }), 'foreign.json')).toThrow('仅支持糯米机剧情预设');
+        expect(() => parseStoryTheaterPreset(JSON.stringify({ model: 'x', messages: [] }), 'completion.json')).toThrow('仅支持糯米机剧情预设');
     });
 
     it('内置小剧场对外只使用“你”和“角色”的称呼', () => {
@@ -476,9 +475,8 @@ describe('剧情沙盒辅助逻辑', () => {
         expect(dedupeTheaterWorldbooks(chars).map(book => book.id).sort()).toEqual(['a', 'b']);
     });
 
-    it('用当前轮输入立即触发关键词世界书，并保持最多二十条扫描窗口', () => {
+    it('用当前轮输入立即触发关键词世界书', () => {
         const history = Array.from({ length: 25 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: `旧消息 ${index}` }));
-        const scanMessages = buildStoryWorldbookScanMessages(history, '我现在肘击他');
         const payload = ContextBuilder.buildWorldbookRequest({ scene: 'apps.storyTheater', books: [{
             id: 'elbow',
             title: '肘击规则',
@@ -487,12 +485,10 @@ describe('剧情沙盒辅助逻辑', () => {
             key: ['肘击'],
             constant: false,
             position: 1,
-        }], history: scanMessages.map(message => ({ role: message.role || 'user', content: message.content })), userName: '条条', charName: '苏利',
+        }], history: [...history, { role: 'user', content: '我现在肘击他' }], userName: '条条', charName: '苏利',
             render: slots => [{ role: 'system', content: slots.before + slots.after }],
         });
 
-        expect(scanMessages).toHaveLength(20);
-        expect(scanMessages.at(-1)).toEqual({ role: 'user', content: '我现在肘击他' });
         expect(JSON.stringify(payload)).toContain('触发成功');
     });
 
@@ -682,11 +678,11 @@ describe('手机端预设分层', () => {
 
 describe('本轮关系备注', () => {
     it('只把填写内容附在模型输入里并转义用户文本', () => {
-        const modelInput = appendStoryAffinityInput('推开门。', { delta: 4, reason: '因为他 <留下> & 等我' });
+        const modelInput = appendStoryAffinityInputs('推开门。', [{ delta: 4, reason: '因为他 <留下> & 等我' }]);
         expect(modelInput).toContain('<delta>+4</delta>');
         expect(modelInput).toContain('<reason>因为他 &lt;留下&gt; &amp; 等我</reason>');
         expect(modelInput).toContain('<awareness>unnoticed</awareness>');
-        expect(appendStoryAffinityInput('推开门。', { delta: 0, reason: '' })).toBe('推开门。');
+        expect(appendStoryAffinityInputs('推开门。', [{ delta: 0, reason: '' }])).toBe('推开门。');
     });
 
     it('多人关系备注按角色分别发送并要求逐人输出双向五维面板', () => {

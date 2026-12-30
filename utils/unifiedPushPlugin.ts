@@ -10,7 +10,6 @@ export interface UnifiedPushSubscription {
 }
 
 export interface UnifiedPushStatus {
-  bridgeVersion?: number;
   registrationRevision?: string;
   acknowledgedRegistration?: string;
   native: boolean;
@@ -33,7 +32,6 @@ interface UnifiedPushNativePlugin {
   getStatus(): Promise<Omit<UnifiedPushStatus, 'permission'>>;
   register(options: { vapidPublicKey: string }): Promise<{ pending: boolean }>;
   unregister(): Promise<void>;
-  drainPendingPushes(): Promise<{ messages: UnifiedPushStoredMessage[]; launchPayload?: string }>;
   peekPendingPushes(): Promise<{ messages: UnifiedPushStoredMessage[]; launchPayload?: string }>;
   acknowledgePush(options: { id: string }): Promise<void>;
   acknowledgeRegistration(options: { revision: string }): Promise<void>;
@@ -95,7 +93,7 @@ export const ensureUnifiedPushSubscription = async (
 
   const before = await NativeUnifiedPush.getStatus();
   if (!before.distributor && before.distributors.length === 0) {
-    throw new Error('没有检测到 UnifiedPush 服务。请先安装并打开 ntfy 的无 Firebase 版本，允许它后台运行后再试。');
+    throw new Error('未检测到 UnifiedPush 服务。请先安装并打开 ntfy 的无 Firebase 版本，允许其在后台运行后重试。');
   }
 
   await NativeUnifiedPush.register({ vapidPublicKey });
@@ -114,13 +112,12 @@ export const ensureUnifiedPushSubscription = async (
     await delay(250);
   }
 
-  throw new Error('UnifiedPush 注册超时。请确认 ntfy 已打开并允许它在后台运行。');
+  throw new Error('UnifiedPush 注册超时。请确认 ntfy 已打开并允许其在后台运行。');
 };
 
 export const readUnifiedPushSubscription = async () =>
   (await getUnifiedPushStatus()).subscription;
 
-export const drainUnifiedPushMessages = () => NativeUnifiedPush.drainPendingPushes();
 export const peekUnifiedPushMessages = () => NativeUnifiedPush.peekPendingPushes();
 export const acknowledgeUnifiedPushMessage = (id: string) => NativeUnifiedPush.acknowledgePush({ id });
 export const readUnifiedPushTransportStatus = () => NativeUnifiedPush.getStatus();

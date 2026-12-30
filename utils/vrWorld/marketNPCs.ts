@@ -2,14 +2,13 @@ import { parseMarketReplyJson } from './marketReplyJson';
 import {
  addCatchToState, availableCatches, buyListing, catchValue, commentOnPost, createListing, createRequest,
  ensureActorAccounts, ensureMarketDay, FISH_CATALOG, fulfillRequest, marketCatchSnapshot, removeMarketPost,
- rollFishingCatch, simulatedFishingWeather, speciesById,
+ rollFishingCatch, fishingWeatherAtCast, speciesById,
  type FishingCatch, type FishingMarketState, type MarketActor,
 } from './fishingMarket';
 import { validMarketEncounter, validMarketPersona, type MarketNPCPersona, type MarketEncounter } from './marketEncounters';
 
 // Four finite settlement wallets, not four permanent NPC personalities. Never refill on a rename.
-export const MARKET_PASSERSBY: MarketActor[] = ['戴草帽的路人','匿名交易员7号','水边观察员','不愿透露姓名的鱼贩']
- .map((name,i)=>({id:'wanderer:'+i,name,kind:'wanderer'}));
+const MARKET_PASSERSBY: MarketActor[] = [0,1,2,3].map(i=>({id:'wanderer:'+i,name:'',kind:'wanderer'}));
 export function rollMarketNPCs(random=Math.random):MarketActor[]{
  const pool=[...MARKET_PASSERSBY], count=2+Math.floor(random()*2), result:MarketActor[]=[];
  for(let i=0;i<count;i++)result.push(pool.splice(Math.floor(random()*pool.length),1)[0]);
@@ -26,7 +25,7 @@ export function prepareMarketNPCs(input:FishingMarketState,random=Math.random,no
  }), state=ensureActorAccounts(current,visitors);
  // A program-rolled fish is offered only when this visitor has no unlisted stock. It enters storage only if listed.
  const stock=visitors.filter(v=>!availableCatches(state,v.id,now).length)
-  .map(v=>rollFishingCatch(v,simulatedFishingWeather(state.seed,now),random,now));
+  .map(v=>rollFishingCatch(v,fishingWeatherAtCast(state,undefined,now),random,now));
  const all=[...state.listings,...state.requests].sort((a,b)=>b.createdAt-a.createdAt);
  const open=all.filter(p=>p.status==='open').slice(0,24);
  const publicPost=(p:typeof all[number])=>({
@@ -165,5 +164,5 @@ export function applyMarketNPCs(input:FishingMarketState,snapshot:MarketNPCSnaps
   }catch(e){skipped.push(actor.name+'：'+(e instanceof Error?e.message:'便笺已变化'));}
  }
  if(!applied)throw Error('这一轮便笺或余额已变化，没有可执行的路人行动。请刷新再试。');
- return {state:{...state,lastPulseAt:now},visitors,applied,skipped};
+ return {state,visitors,applied,skipped};
 }

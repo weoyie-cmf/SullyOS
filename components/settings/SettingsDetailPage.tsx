@@ -8,13 +8,13 @@ interface Props {
   isOpen: boolean;
   hidden?: boolean;
   title: string;
-  /** 已不显示：顶栏和设置首页一样只留标题，调用方传了也不影响。 */
-  sectionLabel?: string;
   className?: string;
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
   navigation?: React.ReactNode;
+  /** 顶栏返回键直接退出整页。页内子页自带返回时用：顶栏那颗只当整个功能的出口，系统返回和 Esc 仍逐级退。 */
+  headerBackExits?: boolean;
 }
 
 export const SettingsPageEmbedded = createContext(false);
@@ -26,7 +26,7 @@ export function focusSettingsBackIfNeeded(anchor: HTMLElement | null) {
 }
 
 /** A settings subpage fills the app. Covered pages stay mounted to retain drafts. */
-export default function SettingsDetailPage({ isOpen, hidden = false, title, className = '', onClose, children, footer, navigation }: Props) {
+export default function SettingsDetailPage({ isOpen, hidden = false, title, className = '', onClose, children, footer, navigation, headerBackExits = false }: Props) {
   const embedded = useContext(SettingsPageEmbedded);
   const titleId = useId();
   const page = useRef<HTMLElement>(null);
@@ -52,7 +52,7 @@ export default function SettingsDetailPage({ isOpen, hidden = false, title, clas
       aria-label={title ? undefined : '主动消息配置内容'}
       hidden={hidden}
       {...(hidden ? { inert: '' } : {})}
-      className={embedded ? 'amsg-embedded-page' : `amsg-detail-page ${className}${navigation ? ' amsg-workspace-page' : ''}`}
+      className={embedded ? 'amsg-embedded-page' : `amsg-detail-page sully-side-inset ${className}${navigation ? ' amsg-workspace-page' : ''}`}
       onKeyDown={event => {
         if (embedded) return;
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); goBack(); }
@@ -64,18 +64,18 @@ export default function SettingsDetailPage({ isOpen, hidden = false, title, clas
         if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }}
     >
-      {embedded ? (title ? <header className="amsg-embedded-header"><h2 id={titleId}>{title}</h2></header> : null) : <header className="amsg-detail-header">
+      {embedded ? (title ? <header className="amsg-embedded-header"><h2 id={titleId}>{title}</h2></header> : null) : <header className="amsg-detail-header sully-side-bleed">
         {/* 和设置首页顶栏同一个样子：左上返回键 + 左对齐标题 */}
-        <div className="amsg-detail-header-inner flex items-center gap-2 px-4 py-3">
-          <BackButton onClick={goBack} className="amsg-back text-slate-600" />
+        <div className="amsg-detail-header-inner flex items-center gap-2 px-4 py-3 short:py-0.5">
+          <BackButton onClick={headerBackExits ? onClose : goBack} className="amsg-back text-slate-600" />
           <h2 id={titleId} className="min-w-0 truncate text-xl font-medium text-slate-700 tracking-wide">{title}</h2>
         </div>
       </header>}
       {navigation ? <div className="amsg-workspace">
-        <aside className="amsg-sidebar">{navigation}</aside>
+        <aside className="amsg-sidebar sully-side-bleed">{navigation}</aside>
         <div className="amsg-workspace-content">{children}</div>
       </div> : <div className="amsg-detail-scroll"><div className="amsg-detail-content">{children}</div></div>}
-      {footer && <footer className="amsg-detail-footer"><div className="flex gap-3 w-full max-w-2xl mx-auto">{footer}</div></footer>}
+      {footer && <footer className="amsg-detail-footer sully-side-bleed"><div className="flex gap-3 w-full max-w-2xl mx-auto">{footer}</div></footer>}
     </section>
   );
 }

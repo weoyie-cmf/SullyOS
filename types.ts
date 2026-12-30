@@ -43,7 +43,8 @@ export enum AppID {
   CharCreatorDev = 'char_creator_dev', // 捏脸系统开发模式 — 仅开发模式可见，向捏人器指定类目追加自定义部件
   WorldHome = 'world_home', // 家园 — 同世界观多角色共同生活的大世界（观测驱动演绎，每角色独立 LLM 调用 + NPC 世界引擎）
   CustomApp = 'custom_app', // 自定义 App 的运行页 — 没有自己的图标，由 openCustomApp(id) 打开（docs/custom-apps.md）
-  AppManager = 'app_manager', // 应用管理 — 安装、停用、卸载自定义 App 的唯一入口（docs/custom-apps.md）
+  AppManager = 'app_manager', // 应用管理 — 已安装的自定义 App 的授权、停用、卸载，内置应用的开关（docs/custom-apps.md）
+  AppMarket = 'app_market', // 应用市场 — 浏览、搜索和安装过审的自定义 App（docs/custom-apps.md）
   LifeRecord = 'life_record', // 生活记录 — 独立全景日历与日常健康轻打卡（饮食/锻炼跟练/饮水/睡眠/生理期/药盒/待办/记账）
 }
 
@@ -254,6 +255,8 @@ export interface OSTheme {
   launcherCustomWidgets?: LauncherCustomWidget[];
   /** 默认桌面组件的自定义 CSS，选择器限定在 .sully-widget 作用域内，见 utils/launcherWidgetCss.ts。 */
   launcherWidgetCss?: string;
+  /** 系统样式：桌面、底栏、状态栏、锁屏等系统界面的自定义 CSS，见 docs/system-style.md。 */
+  systemCustomCss?: string;
   /** 自定义透明图标是否保留原始轮廓并移除系统圆角底框。默认 false。 */
   preserveCustomIconOutlines?: boolean;
   /** 默认皮肤桌面「正在播放」音乐卡片改用浅色系样式（新安装默认 true）。 */
@@ -423,6 +426,7 @@ export interface VisionApiConfig {
   stream?: boolean;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: import('./utils/reasoningEffort').ReasoningEffort;
   /** 绑定的预设 ID；保留内联字段作为最新快照，兼容正式版与离线恢复。 */
   presetId?: string;
   /** 绑定或刷新快照时的连接指纹；内联字段被外部直接修改后自动脱离预设。 */
@@ -443,7 +447,7 @@ export interface DecisionApiConfig {
 }
 
 /** A complete dialogue endpoint, separate from TTS/vision configuration. */
-export type DialogueApiConfig = Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model' | 'stream' | 'temperature' | 'maxTokens' | 'apiType'> & {
+export type DialogueApiConfig = Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model' | 'stream' | 'temperature' | 'maxTokens' | 'reasoningEffort' | 'apiType'> & {
   /** 绑定的预设 ID；存在且指纹匹配时实时解析该预设的最新配置。 */
   presetId?: string;
   /** 绑定或刷新快照时的连接指纹；外部直接改内联值后自动视为单独填写。 */
@@ -457,6 +461,8 @@ export interface APIConfig {
   presetFp?: string;
   /** 私聊单次生成上限；未设置沿用 8000，不改变历史范围。 */
   maxTokens?: number;
+  /** 推理强度；没设就是「自动」。换成各家字段见 utils/reasoningEffort.ts。 */
+  reasoningEffort?: import('./utils/reasoningEffort').ReasoningEffort;
   baseUrl: string;
   apiKey: string;
   // 可选识图中转：给不支持 image_url 的主模型补视觉能力。
@@ -550,6 +556,10 @@ export interface ActiveMsg2GlobalConfig {
   useRelay?: boolean;
   /** 中转令牌，在 SullyOS 的 Discord 群里用 /中转令牌 领取。绑着 Discord 账号，只存在本机，不随默认备份导出 */
   relayToken?: string;
+  /** 哪些经官方主代理的功能也走中转，缺省都不走。路由表见 utils/proxyRelay.ts */
+  relayFeatures?: Partial<Record<import('./utils/relayFeatures').RelayProxyFeature, boolean>>;
+  /** 读过哪一版中转数据提醒。没有这一项的人（包括以前只为 2.0 开过中转的）再打开任何一项前要先确认一次 */
+  relayConsentVersion?: number;
   /**
    * Worker 上 AMSG_MASTER_KEY 的本机副本（worker 侧用它加密任务内容）。
    * 一键部署自动存；手动部署的用户在「后台连接」的「主密钥」一栏自己填，不填也能连接。
@@ -580,9 +590,10 @@ export interface ActiveMsg2GlobalConfig {
   instantChatEnabled?: boolean;
   /**
    * 云端生成（本机拼、云端代跑）按功能的两个开关。缺省时：「云端生成」都开；
-   * 「完成时通知」人格模拟和梦境开、日程关。取值统一走 utils/cloudGen/settings.ts。
+   * 「完成时通知」日程关，其余开。`memory` 是「记忆整理」一行，管提取、压缩、消化和门牌整理，没有通知。
+   * 取值统一走 utils/cloudGen/settings.ts。
    */
-  cloudGen?: Partial<Record<import('./utils/amsgCloudGenJob').CloudGenPurpose, { enabled?: boolean; notify?: boolean }>>;
+  cloudGen?: Partial<Record<import('./utils/cloudGen/types').CloudGenSwitchKey, { enabled?: boolean; notify?: boolean }>>;
   /**
    * 上一次**明确探到**的「那台 Worker 真的跑得动即时对话吗」
    * （见 ActiveMsgClient.probeInstantChatSupportDetailed）。
@@ -612,7 +623,7 @@ export interface ActiveMsg2GlobalConfig {
   workerBundleVersion?: string | null;
   /**
    * 上一次探到的「这台 Worker 能不能把 LLM 凭据存成表里的一行」
-   * （GET /capabilities 的 features 含 'llm-credentials'，见 ActiveMsgClient.probeLlmCredentialsSupport）。
+   * （GET /capabilities 的 features 含 'llm-credentials'，见 ActiveMsgClient.probeWorkerFeatures）。
    *
    * 达标时排程 / 即时对话只在任务里带一个引用名，换 Key 只要覆盖那一行，已排的任务
    * （含角色自己排的）下次触发自动跟上；不达标就把凭据照旧冻结进任务体。
@@ -630,6 +641,12 @@ export interface ActiveMsg2GlobalConfig {
    */
   clientStateDeleteSupported?: boolean;
   /**
+   * 上一次问到的 GET /capabilities 特性位，连同问的是哪台 Worker（换了地址就不算数）。
+   * 建连接时交给 amsg-client，冷启动第一个请求就知道能不能压缩、能不能只传内容哈希；
+   * 每次握手都会重新问一遍。只记问到的答案，没问到不动它。备份还原时不抄回来。
+   */
+  workerFeatures?: { url: string; features: string[] };
+  /**
    * 旁路存储的存量空壳已经扫过一遍的角色 id（见 activeMsgClient 的存量空壳清理）。
    * 每个角色只扫一次：扫完记进来，之后的同步不再为它多读一次云端。
    */
@@ -639,9 +656,9 @@ export interface ActiveMsg2GlobalConfig {
 
 export type ActiveMsg2ExpirePolicy = 'expire' | 'force';
 export type ActiveMsg2TaskSource = 'user' | 'character';
-/** scheduled=待触发/循环中；cancelled 仅短暂存在（取消即从清单移除）。到点后的
+/** scheduled=待触发/循环中；取消即从清单移除。到点后的
  *  一次性任务不改 status——「已发送/已作废」由消息历史现场推导，避免 React 外写角色数据。 */
-export type ActiveMsg2TaskStatus = 'scheduled' | 'cancelled';
+export type ActiveMsg2TaskStatus = 'scheduled';
 
 export interface ActiveMsg2TaskRecord {
   taskUuid: string;
@@ -817,9 +834,6 @@ export interface RealtimeConfig {
   // 小红书配置 (MCP / Skills 双模式浏览器自动化)
   xhsEnabled: boolean;
   xhsMcpConfig?: XhsMcpConfig;
-
-  // 缓存配置
-  cacheMinutes: number;
 }
 
 // 热点单条（与 realtimeContext 的 NewsItem 结构一致，单独放在 types 里避免循环依赖）
@@ -867,8 +881,6 @@ export interface MemoryPalaceFeatureFlags {
   recallRouter: boolean;
   interactionAdaptation: boolean;
   deepEngagement: boolean;
-  /** 预留的薄事实约束层，不属于 M3 Deep Engagement。 */
-  epistemicState: boolean;
 }
 
 /**
@@ -1199,7 +1211,7 @@ export interface PhoneContact {
     /** 机主对此人的好感度，-100..100（负=厌恶，可触发自动删友；正=亲近） */
     affinity: number;
     /** 关系状态 */
-    status: 'friend' | 'pending' | 'blocked' | 'deleted';
+    status: 'friend' | 'blocked' | 'deleted';
     lastInteraction?: number;
     createdAt: number;
 }
@@ -1293,7 +1305,6 @@ export interface PhoneSimLog {
     title: string;        // 演出标题
     summary: string;      // 收尾留白文字
     ending?: string;      // 多结局版本标签
-    beatsCount: number;
     buff?: { label: string; emoji?: string; color?: string };
     memoryText?: string;  // 演出可读梗概，作为回忆发给角色时用（让角色真的"知道"发生了什么）
     timestamp: number;
@@ -1307,7 +1318,7 @@ export interface PhoneSimLog {
 //  与「人格模拟」演出不同：梦不写实、不连贯、允许中度幻觉与矛盾，
 //  以拼贴诗 / 电影字幕 / 碎片记忆的方式呈现，留白与沉默本身就是演出。
 // ============================================================
-export type DreamArchetype =
+export type DreamCatArchetype =
     | 'sweet'      // 甜梦
     | 'nightmare'  // 噩梦
     | 'flower'     // 花之梦
@@ -1321,6 +1332,10 @@ export type DreamArchetype =
     | 'prophetic'  // 预言之梦
     | 'lucid'      // 清醒梦
     | 'deepsleep'; // 隐藏 · 深眠（无梦，沉默即是奖励）
+
+// 两套原型不重名。剧本本身决定系列，旧剧本和收藏键无需迁移。
+export type LostDream = 'loop' | 'reflection' | 'rewind' | 'nested' | 'crosstalk' | 'vanish' | 'eclipse';
+export type DreamArchetype = DreamCatArchetype | LostDream;
 
 // 一个梦境碎片 —— 不同 kind 决定它在屏幕上的排版与呈现方式
 export type DreamFragmentKind =
@@ -1351,6 +1366,8 @@ export interface DreamFragment {
 
 export interface DreamScript {
     archetype: DreamArchetype;
+    /** 失物系列首次生成时的本机装帧。旧残页和喵梦没有此项。 */
+    printing?: import('./apps/dream/dreamLayout').Printing;
     title?: string;         // 梦的标题（可以晦涩、诗意）
     fragments: DreamFragment[];
     afterglow?: string;     // 醒来时残留的感觉（留白，不解释）
@@ -1363,7 +1380,6 @@ export interface DreamLog {
     archetype: DreamArchetype;
     title?: string;
     afterglow?: string;
-    fragmentsCount: number;
     buff?: { label: string; emoji?: string; color?: string };
     timestamp: number;
     script?: DreamScript;   // 完整快照 → 可原样重看
@@ -1639,26 +1655,25 @@ export interface VRCardMeta {
     novelTitle?: string;
     /** 本次读到的段落范围 [from, to)（仅 library） */
     segRange?: [number, number];
+    /** Current reading window only; old cards may not carry a total or synopsis. */
+    readingTotalSegments?: number;
+    readingSummary?: string;
+    /** 模型未返回梗概时仅展示本次阅读片段的开头。 */
+    readingExcerpt?: string;
     /** 本次写下的批注 id 列表（与 vr_annotations 双向联动删除/改摘要） */
     annotationIds?: string[];
     /** 本次写下的批注摘要（保留正文，原文省略） */
     annotationExcerpts?: string[];
     /** 带段落锚点的批注引用（用于从动态点回原文跳转） */
-    annotationRefs?: { id?: string; segIdx: number; text: string }[];
+    annotationRefs?: { id?: string; segIdx: number; text: string; sourceQuote?: string; segmentExcerpt?: string }[];
     // --- 听歌房专用 ---
     /** 本次评/听的当前歌（名 - 歌手） */
     songLabel?: string;
-    /** 本次点/排进队列的自己的歌 */
-    queuedLabel?: string;
     /** 此刻的行为描述（盯着跳/跟唱/给user录…；娱乐室也用） */
     behavior?: string;
     // --- 留言簿专用 ---
-    /** 本次发到留言簿的话（保留正文） */
-    boardPost?: string;
     /** 本次发到留言簿的所有发言（原样，含回复对象），用于同步进 1v1 聊天/记忆 */
     boardPosts?: { content: string; replyToName?: string }[];
-    /** 回复了谁 */
-    boardReplyToName?: string;
     /** 这条卡片是"用户在留言簿发言"广播给该 char 的 */
     userBoardPost?: boolean;
     // --- 邮局专用 ---
@@ -1698,10 +1713,9 @@ export interface VRCardMeta {
         sizeCm: number;
         quality: 1 | 2 | 3;
         weatherLabel: string;
-        weatherSource: 'real' | 'simulated';
+        weatherSource: import('./utils/vrWorld/fishingClimate').FishingWeather['source'];
         decision: 'keep' | 'guestbook' | 'dm' | 'market' | 'release' | 'sell';
         sale?: { amount: number; at: number; replyIndex: number; reply: string; expression: string; sellerWords?: string };
-        exactWords?: string;
     };
 }
 
@@ -1878,7 +1892,6 @@ export interface WorldDirective {
     impulseText: string;
     /** 用户的意见 */
     text: string;
-    createdRound: number;
 }
 
 /** 一个"世界"的完整定义（IndexedDB worlds 表）。 */
@@ -1925,7 +1938,7 @@ export interface WorldProfile {
     /** 社交动态的互动：key = `${round}_${charId}_${postIdx}`，值含点赞数 + 评论（NPC/路人）。 */
     feedReactions?: Record<string, { likes: number; comments: { from: string; text: string }[] }>;
     /** 每天离线 tick 的时段（凌晨/早/午/晚），空数组 = 仅手动观测推进 */
-    offlineTickSlots?: ('latenight' | 'morning' | 'noon' | 'evening')[];
+    offlineTickSlots?: ('morning' | 'noon' | 'evening')[];
     /** 剧情时钟：累计推进的段数（0 = 第1天早上；一天四段：早/中/晚/凌晨） */
     storyClock: number;
     /** storyClock/simSummarizedClock 的「每天段数」版本：旧存档（无此字段）= 3 段（早中晚），
@@ -2009,7 +2022,6 @@ export interface WorldEpisode {
  *   - atmosphere：这一卷沉淀下来的氛围基调，可喂给所有角色（不含隐私）。
  *   - perspectives[charId]：每个角色「单方面视角」的回顾——只含 ta 知道/经历的，
  *     往后单独喂回对应角色，作为 ta 对这 20 天的记忆。
- *   - lastDayBeats：每个角色这一卷最后一天的 beat，连同其单视角总结作为下一卷的上文。
  */
 export interface WorldChapter {
     id: string;
@@ -2030,8 +2042,6 @@ export interface WorldChapter {
     atmosphere?: string;
     /** 每个角色的单方面视角总结（分开喂回各自） */
     perspectives: { charId: string; charName: string; text: string }[];
-    /** 每个角色这一卷最后一天的 beat（作为下一卷上文） */
-    lastDayBeats: WorldCharBeat[];
     createdAt: number;
 }
 
@@ -2051,8 +2061,6 @@ export interface WorldCardMeta {
     memo?: string[];
     impulse?: { text: string; options?: string[] };
     phonePosts?: string[];
-    /** 发到世界群聊的话 */
-    phoneGroup?: string[];
 }
 
 /** 邮局：一封信收到的回复（留档用）。 */
@@ -2132,8 +2140,6 @@ export interface VRMusicRoomState {
         song: CharPlaylistSong;
         charId: string;
         charName: string;
-        /** 选曲心境/理由 */
-        vibe?: string;
         since: number;
     };
     queue: VRMusicQueueItem[];
@@ -2194,6 +2200,8 @@ export interface VRActorNote {
     attitude?: string;
     /** 是否配合（由 attitude 推导：抵触/拒演 = false） */
     cooperative: boolean;
+    /** 没有取得这名演员的意见；note 是界面占位，不写进聊天、不交给导演，也不随演出保存 */
+    failed?: boolean;
 }
 
 /** 最终演出脚本的一拍（台词气泡 / 旁白 / 上场 / 下场）。 */
@@ -2298,7 +2306,6 @@ export interface SongComment {
     authorId: string; // charId
     type: 'guidance' | 'praise' | 'suggestion' | 'teaching' | 'reaction';
     content: string;
-    targetLineId?: string; // which line this comment is about
     timestamp: number;
 }
 
@@ -2335,12 +2342,10 @@ export interface SongArrangement {
     drumPattern: 'basic' | 'upbeat' | 'halftime' | 'shuffle';
 }
 
-// Provider identifier for AI-generated audio. Each one has its own pricing
-// / length cap / API path; the actual call site decides which to use.
-//   - 'minimax-free' → music-2.6-free, free tier, 60s cap
-//   - 'minimax-paid' → music-2.6, Token-Plan price, 60s cap
-//   - 'ace-step'     → Replicate lucataco/ace-step, $0.015/song, 4-min cap
-export type MusicProvider = 'minimax-free' | 'minimax-paid' | 'ace-step';
+/** 新录制可选的服务。 */
+export type RecordingProvider = 'minimax-paid' | 'ace-step';
+/** 历史歌词本及成品音频仍保留原来的生成来源。 */
+export type MusicProvider = 'minimax-free' | RecordingProvider;
 
 // AI-rendered audio attached to a SongSheet.
 // Audio blob lives in the IndexedDB assets store keyed by `assetKey`,
@@ -2348,7 +2353,6 @@ export type MusicProvider = 'minimax-free' | 'minimax-paid' | 'ace-step';
 export interface SongAudio {
     assetKey: string;          // DB.getAssetRaw / saveAssetRaw key
     mimeType: string;          // e.g. "audio/mpeg", "audio/wav"
-    durationSec?: number;
     generatedAt: number;
     provider: MusicProvider;
     // Snapshot of the inputs used so we can show "regenerate when lyrics changed"
@@ -2373,6 +2377,8 @@ export interface SongSheet {
     createdAt: number;
     lastActiveAt: number;
     completedAt?: number;
+    /** 搭档的完稿评语，生成后随歌保存，收录弹窗里显示 */
+    completionReview?: string;
     arrangement?: SongArrangement;
     audio?: SongAudio;
     // Custom style prompt — when set, overrides the preset/genre/mood-derived tags.
@@ -2463,17 +2469,11 @@ export interface DateState {
     dialogueQueue: DialogueItem[];
     dialogueBatch: DialogueItem[];
     currentText: string;
-    /** @deprecated 旧版恢复快照会复制背景图，可能是超大 base64；新版恢复优先读角色上的 dateBackground。 */
-    bgImage?: string;
-    /** @deprecated 旧版恢复快照会复制立绘图，可能是超大 base64；新版恢复优先读 currentSpriteKey。 */
-    currentSprite?: string;
     /** 当前立绘对应的情绪 key，只存引用信息，避免把 base64 立绘重复塞进 savedDateState。 */
     currentSpriteKey?: string;
     /** 恢复时优先按当时的皮肤集找 currentSpriteKey，皮肤不存在再回退当前皮肤/默认立绘。 */
     activeSkinSetId?: string;
     isNovelMode: boolean;
-    timestamp: number;
-    peekStatus: string;
     /** 当前批次解析出的观测数据（开了 OBSERVE 才有），用于恢复会话时回填 HUD */
     observation?: DateObservation;
     /** 挂起那一刻最后一条 AI 回复的正文：恢复后据此判断离开期间有没有新回复要接着播。 */
@@ -2484,7 +2484,7 @@ export interface DateState {
     draftInput?: string;
 }
 
-/** 见面对话中途走开时挂起的见面，只存在内存里（见 docs/date-leave-reminder.md）。 */
+/** 见面对话中途走开时挂起的见面，存在内存里；等云端回复的那场在页面重开后能还原（见 docs/date-leave-reminder.md）。 */
 export interface SuspendedDate {
     charId: string;
     charName: string;
@@ -2499,6 +2499,8 @@ export interface SuspendedDate {
     stopPendingTurn?: (reason: '停止' | '退出') => boolean;
     experience?: DateExperienceConfig;
     openingMode?: 'approach' | 'invite';
+    /** 页面重开后从这条云端任务的登记记录还原：state 里没有台词，回到见面时从库里读，并按它接着等回复。 */
+    restoredJobId?: string;
 }
 
 // ─── 见面 · 剧情剧场 ────────────────────────────────────────────────
@@ -2506,7 +2508,61 @@ export interface SuspendedDate {
 /** 独立剧场达到水位后，旧正文的归档去向。切换策略只影响之后的新归档。 */
 export type StoryTheaterArchiveStrategy = 'summary' | 'vector';
 
-export interface StoryTheaterArchive {
+export type StoryMemoryTopic = 'plot' | 'relations' | 'scene' | 'threads' | 'items' | 'knowledge' | 'status' | 'mood';
+export interface StoryWorldFact {
+    topic: Exclude<StoryMemoryTopic, 'plot'>;
+    key: string;
+    /** Only a manual edit can lock an entry against later model updates. */
+    fixed?: true;
+    /** Manual removal is a tombstone on this floor, so earlier branches still see the fact. */
+    value: string | null;
+}
+export interface StoryMemorySettings {
+    record: StoryMemoryTopic[];
+    recall: StoryMemoryTopic[];
+    depth: 'brief' | 'balanced' | 'rich' | 'allSummaries';
+    world?: boolean;
+    directory?: boolean;
+}
+
+export interface StoryArchiveReviewItem {
+    id: string;
+    content: string;
+    /** Narrative time, e.g. "登基前三日". Never parsed as a device timestamp. */
+    storyDate: string;
+}
+
+export interface StoryArchiveReviewDraft {
+    id: string;
+    revision: number;
+    strategy: StoryTheaterArchiveStrategy;
+    items: StoryArchiveReviewItem[];
+    fromMessageId: number;
+    toMessageId: number;
+    messageCount: number;
+    sourceDigest: string;
+}
+
+export interface StoryMemoryReceipt {
+    creationNote?: true;
+    /** 新转入的真实往事写 true。勾选虚构及无标记的旧转化沿用剧情经历。 */
+    asRealPast?: true;
+    date: string;
+    convertedAt: number;
+    destination: 'palace' | 'neural';
+    memoryIds: string[];
+    skipped: number;
+}
+
+export interface StoryArchiveReceipts {
+    /** 旧版本也用这个位置保存过带 creationNote 标记的纪念。 */
+    memoryConversions?: Record<string, StoryMemoryReceipt>;
+    creationNotes?: Record<string, StoryMemoryReceipt>;
+}
+
+export interface StoryTheaterArchive extends StoryArchiveReceipts {
+    /** 本次提取的原始节点。供分叉时区分共有前情和分叉后的独立向量。 */
+    memoryNodeIds?: string[];
     id: string;
     strategy: StoryTheaterArchiveStrategy;
     fromMessageId: number;
@@ -2514,15 +2570,10 @@ export interface StoryTheaterArchive {
     messageCount: number;
     /** summary 策略的事件盒正文；vector 策略留空，由独立 charId 分区召回。 */
     summary?: string;
+    /** Text-box events in narrative order. Vector events resolve from memoryNodeIds so edits/deletions stay effective. */
+    reviewItems?: (StoryArchiveReviewItem & StoryArchiveReceipts)[];
+    reviewedVector?: boolean;
     createdAt: number;
-    /** 用户主动转为角色记忆的回执；与聊天高水位无关，随整机备份保留。 */
-    memoryConversions?: Record<string, {
-        date: string;
-        convertedAt: number;
-        destination: 'palace' | 'neural';
-        memoryIds: string[];
-        skipped: number;
-    }>;
 }
 
 /** 剧场里用户所扮演的身份；已有角色按 characterId 动态读取，自定义身份来自面具箱。 */
@@ -2548,6 +2599,16 @@ export interface StoryTheaterMask {
  * 消息正文复用 messages 表，charId 使用 `story-theater:${id}` 独立线程；仅显式开启时镜像到角色记忆流。
  */
 export interface StoryTheaterEntry {
+    /** 分叉时留一份独立的原文和已归档前情。旧剧情与家族主线没有此字段。 */
+    branch?: {
+        rootId: string;
+        parentId: string;
+        name: string;
+        forkFloor: number;
+        storyDate?: string;
+        /** 先前在第 0 层分叉的剧情时间。再从继承前情的开头分叉时使用。 */
+        openingDate?: string;
+    };
     id: string;
     title: string;
     premise: string;
@@ -2560,7 +2621,7 @@ export interface StoryTheaterEntry {
     writesToCharacterMemory: boolean;
     /** 每位演员各自的剧情时间锚点（datetime-local 字符串），允许跨时区/跨世界线。 */
     characterMemoryDates: Record<string, string>;
-    /** 虚构剧场的记忆输入开关；真实陪伴固定为 true。 */
+    /** 虚构剧场可单向读取角色的日常记忆，不授权写回。真实时间陪伴始终开启。 */
     carryCharacterMemory: boolean;
     /** 携带记忆时，每位演员附带的最近原文条数，默认 100。 */
     characterContextLimits: Record<string, number>;
@@ -2569,6 +2630,12 @@ export interface StoryTheaterEntry {
     /** 归档时至少留在会话里的最近楼层数；旧数据默认 5。 */
     archiveKeepRecent?: number;
     archiveMode?: 'auto' | 'manual';
+    archiveReviewEnabled?: boolean;
+    /** 虚构剧场本分支的整理重点和续写范围。缺省兼容无标记的旧摘要。 */
+    storyMemory?: StoryMemorySettings;
+    /** Before the first floor only. Later changes live on the originating floor. */
+    initialWorld?: StoryWorldFact[];
+    pendingArchiveReview?: StoryArchiveReviewDraft;
     archiveStrategy: StoryTheaterArchiveStrategy;
     archives: StoryTheaterArchive[];
     /** 从演员挂载世界书去重得到；只影响本剧情，不改外部挂载。 */
@@ -2711,21 +2778,10 @@ export interface ShopStaff {
     maxFatigue: number;
     hireDate: number;
     personality?: string; // New: Custom personality
-    x?: number; // New: Position X (0-100)
-    y?: number; // New: Position Y (0-100)
     // Pet System
     ownerCharId?: string; // If set, this staff is a "pet" belonging to this character
     isPet?: boolean; // Flag to indicate this is a pet
     scale?: number; // Display scale (0.4-2)
-}
-
-export interface ShopRecipe {
-    id: string;
-    name: string;
-    icon: string;
-    cost: number; // AP cost to unlock
-    appeal: number; // Contribution to shop appeal
-    isUnlocked: boolean;
 }
 
 export interface BankConfig {
@@ -2762,7 +2818,7 @@ export interface DollhouseRoom {
     floor: number;         // 0 = ground floor, 1 = second floor
     position: 'left' | 'right';
     isUnlocked: boolean;
-    layoutId: string;      // references a RoomLayout template
+    layoutId: string;
     wallpaperLeft?: string;  // CSS gradient or image URL
     wallpaperRight?: string;
     floorStyle?: string;     // CSS gradient or image URL
@@ -2770,18 +2826,6 @@ export interface DollhouseRoom {
     roomTextureScale?: number;
     stickers: DollhouseSticker[];
     staffIds: string[];      // staff assigned to this room
-}
-
-export interface RoomLayout {
-    id: string;
-    name: string;
-    icon: string;
-    description: string;
-    apCost: number;
-    floorWidthRatio: number;   // relative width (0-1)
-    floorDepthRatio: number;   // relative depth (0-1)
-    hasCounter: boolean;
-    hasWindow: boolean;
 }
 
 export interface DollhouseState {
@@ -2832,7 +2876,6 @@ export interface BankPatisserieOrder {
     id: string;
     seatLabel: string;
     guestName: string;
-    isCharacter?: boolean;
     category: 'cake' | 'drink' | 'coffee';
     hintLabel: string;
     requestLine: string;
@@ -2870,14 +2913,12 @@ export interface CafeShiftChoice {
 
 export interface CafeShiftStory {
     mood: 'quiet' | 'scrappy' | 'steady' | 'festive';
-    genre?: string;
     title: string;
     prologue?: string;
     setup?: string;
     banter?: { speaker: string; line: string }[];
     choices?: CafeShiftChoice[];
     chosenIndex?: number;
-    bonusClaimed?: boolean;
     actorIds?: string[];
     body: string;
     cast: { name: string; ownerCharId?: string }[];
@@ -2907,8 +2948,6 @@ export interface BankPatisserieStudioState {
     dailyZines?: CafeZine[];
     completedGoalBadges?: Array<{ goalId: string; name: string; targetAmount: number; completedAt: number }>;
     layoutMode?: 'editorial' | 'collage';
-    companionPet?: BankMochiPetConfig;
-    companionName?: string;
     savedCreations: BankPatisserieCreation[];
     orders?: BankPatisserieOrder[];
 }
@@ -2916,20 +2955,11 @@ export interface BankPatisserieStudioState {
 export interface BankShopState {
     actionPoints: number;
     shopName: string;
-    shopLevel: number;
-    appeal: number; // Total Appeal
-    background: string; // Custom BG
+    background?: string; // Custom BG
     staff: ShopStaff[];
     unlockedRecipes: string[]; // IDs
     activeVisitor?: {
         charId: string;
-        message: string;
-        timestamp: number;
-        giftAp?: number; // Optional gift from visitor
-        roomId?: string;
-        x?: number;
-        y?: number;
-        scale?: number;
     };
     guestbook?: BankGuestbookItem[];
     dollhouse?: DollhouseState;
@@ -2941,7 +2971,6 @@ export interface BankFullState {
     shop: BankShopState;
     goals: SavingsGoal[];
     firedStaff?: ShopStaff[]; // Fired staff pool: can rehire or permanently delete
-    todaySpent: number;
     lastLoginDate: string;
     dataVersion?: number; // Migration version tracker (undefined = v0/v1 legacy)
 }
@@ -2989,9 +3018,8 @@ export interface CharPlayRecord {
 
 export interface CharMusicReview {
     id: string;
-    targetType: 'song' | 'user_playlist' | 'user_record';
-    targetId: string;           // songId or playlistId as string
-    targetTitle: string;        // 歌名 / 歌单名
+    targetId: string;           // songId as string
+    targetTitle: string;        // 歌名
     content: string;            // 评论正文
     createdAt: number;
 }
@@ -3020,8 +3048,6 @@ export interface CharMusicProfile {
     likedSongIds: number[];
     /** 最近在听（仿 user/record） */
     recentPlays: CharPlayRecord[];
-    /** 私人 FM 关键词种子（留给未来做 char FM） */
-    fmSeed?: string;
     /** 角色对歌/user 歌单的点评 */
     reviews?: CharMusicReview[];
     /** 此刻在听（Schedule 运行时填充，UI 展示用） */
@@ -3178,7 +3204,6 @@ export interface CompanionTouchPreset {
   reactions: Partial<Record<CompanionTouchZone, CompanionTouchReaction[]>>;
   voiceLanguage?: string;
   voiceEnabled?: boolean;
-  voiceGeneratedCount?: number;
   generatedAt?: number;
   createdAt: number;
   updatedAt: number;
@@ -3192,7 +3217,6 @@ export interface CompanionTouchSettings {
   startup?: CompanionStartupSettings;
   /** When true, reactions with voiceAssetId play their local pre-generated audio. */
   voiceEnabled?: boolean;
-  voiceGeneratedCount?: number;
   generatedAt?: number;
   /** 多套开机演出独立保存；startup 仍是当前实际启用的兼容字段。 */
   startupPresets?: CompanionStartupPreset[];
@@ -3387,7 +3411,6 @@ export interface CharacterProfile {
    * 属本地运行派生数据；角色卡分享时剥离。
    */
   videoCallPerformancePersona?: string;
-  videoCallPerformancePersonaGeneratedAt?: number;
   description: string;
   /** Only the chat title uses the remark; the canonical name stays unchanged. */
   chatShowRemark?: boolean;
@@ -3434,7 +3457,7 @@ export interface CharacterProfile {
    */
   contextRangeMode?: 'adaptive' | 'manual';
   /**
-   * 用户主动点「一键存进记忆宫殿」后，让原文范围继续跟随记忆水位线。
+   * 用户主动点「一键存入记忆宫殿」后，让原文范围继续跟随记忆水位线。
    * 与全自动归档开关独立；未使用该按钮的旧角色保持 undefined，不改变既有行为。
    */
   contextFollowsMemoryPalaceHwm?: boolean;
@@ -3507,7 +3530,6 @@ export interface CharacterProfile {
       records: PhoneEvidence[];
       customApps?: PhoneCustomApp[];
       simLogs?: PhoneSimLog[]; // 「生活记录」：人格模拟演出留存
-      chatReadAt?: number;     // 上次打开 Messages 的时间戳，用于计算未读
       sendToChat?: boolean;    // 查手机生成的内容是否同步到私聊（默认 true）
       contacts?: PhoneContact[]; // 人际关系系统：机主的通讯录
       allowFictionalContacts?: boolean; // 是否允许生成虚构 NPC 联系人；false=只与神经链接里的真实角色来往（默认 true）
@@ -3614,7 +3636,7 @@ export interface CharacterProfile {
   /**
    * 是否启用"palace 提取后自动同步归档"：开启后每次 buffer 处理成功都会把新记忆按日期
    * 合成 YAML MemoryFragment 追加到 char.memories，并推 hideBeforeMessageId 自动隐藏
-   * 已处理的聊天。默认 false（opt-in）——首次启用建议让用户做一次 force 追平历史。
+   * 已处理的聊天。默认 false（opt-in）——首次启用建议让用户做一次 force 历史消息同步。
    */
   autoArchiveEnabled?: boolean;
   /**
@@ -3659,6 +3681,13 @@ export interface CharacterProfile {
    * - undefined：向后兼容——若 scheduleStyle 已设（老用户已隐式选风格）视为开启；否则默认关闭。
    */
   scheduleFeatureEnabled?: boolean;
+
+  /**
+   * 今日日程由谁发起生成，没有这个字段按自动。
+   * - 'auto'：进聊天时当天还没有日程就生成；用户当天停止过一次的，当天不再自动生成。
+   * - 'manual'：只有用户点生成才生成。
+   */
+  scheduleGenerationMode?: 'auto' | 'manual';
 
   /**
    * HTML 模块模式（per-character）。
@@ -3830,7 +3859,6 @@ export interface GroupTopicBox {
 export interface CharacterExportData extends Omit<CharacterProfile, 'id' | 'memories' | 'refinedMemories' | 'activeMemoryMonths' | 'impression' | 'groupId'> {
     version: number;
     type: 'sully_character_card';
-    embeddedTheme?: ChatTheme;
 }
 
 export interface UserProfile {
@@ -3949,8 +3977,7 @@ export interface DiaryEntry {
 export type HandbookPageType =
     | 'user_diary'       // LLM 代笔 user 第一人称当日日记
     | 'character_life'   // 生活系角色今日的生活流(陪伴页)
-    | 'user_note'        // user 自己手写/补充的一页
-    | 'free';            // 自由格式,未来扩展用
+    | 'user_note';       // user 自己手写/补充的一页
 
 export interface HandbookPage {
     id: string;
@@ -3960,16 +3987,14 @@ export interface HandbookPage {
     content: string;          // 主体文本(也是编辑/兜底渲染用)
     /**
      * 碎片化展示:LLM 生成时若返回 JSON 数组(社媒碎碎念体),解析出来存这里。
-     * 前端有 fragments 走 FragmentCollage 拼贴渲染,无则走 content 段落渲染。
+     * 前端有 fragments 走碎片卡片渲染,无则走 content 段落渲染。
      * user 编辑后会清空 fragments,回退到 content 段落形态。
      */
     fragments?: HandbookFragment[];
     paperStyle?: string;      // 'plain' | 'grid' | 'lined' | 'dot' | 'pink' | 'dark'
-    tags?: string[];          // 预留:section/标签(生理期/饮食/项目…),v1 不渲染
     generatedBy?: 'llm' | 'user';
     generatedAt?: number;
     excluded?: boolean;       // user 把这页标记为不入册
-    isPinned?: boolean;
 }
 
 export interface HandbookFragment {
@@ -3997,8 +4022,7 @@ export type SlotPayload =
     | { kind: 'todo'; items: { text: string; done?: boolean }[] }
     | { kind: 'gratitude'; items: string[] }
     | { kind: 'timeline'; items: { time: string; text: string; emoji?: string }[] }
-    | { kind: 'mood'; rating: number; tag?: string }       // rating 1~5
-    | { kind: 'photo'; src?: string; caption: string };   // src 由 user 贴, 也可暂缺
+    | { kind: 'mood'; rating: number; tag?: string };      // rating 1~5
 
 // ─── 单页拼贴排版 ──────────────────────────────────────
 //
@@ -4027,7 +4051,6 @@ export type LayoutRole =
  * - todo             待办清单 (3~6 项)
  * - gratitude        今日感恩 / 三件好事 (3 项)
  * - mood-card        心情卡 + 评分 (20~50 字 + 1~5 ★)
- * - photo-caption    照片 + 短描述 (8~25 字, 图由 user 贴)
  * - sticky-reaction  反应便签 (15~50 字, char-only, 必须引用已填槽)
  * - corner-note      边角独白小字 (6~20 字)
  */
@@ -4037,7 +4060,6 @@ export type SlotRole =
     | 'todo'
     | 'gratitude'
     | 'mood-card'
-    | 'photo-caption'
     | 'sticky-reaction'
     | 'corner-note';
 
@@ -4075,12 +4097,10 @@ export interface SlotDef {
 
 /** 一份预置版式 = 一组 SlotDef + 一些视觉装饰 */
 export interface LayoutTemplate {
-    id: string;                  // 'plan-day' / 'reflective-day' / 'photo-day' / ...
+    id: string;                  // 'plan-day' / 'reflective-day' / 'quiet-day' / 'ensemble-day'
     name: string;                // 中文显示名
     /** 每页 SlotDef 列表; index 0 = page 1, 1 = page 2 ... */
     pages: SlotDef[][];
-    /** 推荐使用条件提示 (orchestrator 选模板用) */
-    suitFor?: string;
     /** 默认纸张底纹: 'plain' | 'grid' | 'lined' | 'dot' */
     paperStyle?: string;
 }
@@ -4189,9 +4209,7 @@ export type LifeRecordThemeId =
     | 'peach'
     | 'butter'
     | 'starlight'
-    | 'ios'
-    | 'parchment'
-    | 'nocturne';
+    | 'ios';
 
 export interface MealPreset {
     id: string;
@@ -4219,8 +4237,6 @@ export interface CustomLifeTracker {
     kind: 'check' | 'number' | 'choice';
     unit?: string;
     choices?: string[];
-    /** 是否在「速记」首页展示快捷打卡（默认 true） */
-    showInOverview?: boolean;
     /** 是否允许注入给已开启生活记录的角色（默认 false，排便/体重等私密项不默认外露） */
     injectToChar?: boolean;
 }
@@ -4311,6 +4327,14 @@ export interface MedPlan {
     carryForward?: boolean;    // 默认关。未打卡顺延，下一次间隔按实际记录日计算
     startDate?: string;        // YYYY-MM-DD（course 必填；也作为 interval 锚点）
     endDate?: string;          // YYYY-MM-DD（course 专用，含当天）
+    /** 到点提醒，没有就是关。时间用上面的 time（docs/life-reminders.md）。 */
+    reminder?: LifeReminderChoice;
+}
+
+/** 提醒由谁来说：'app' 是应用通知，其余是角色编号。text 是应用通知的正文，空着用默认文案。 */
+export interface LifeReminderChoice {
+    sender: 'app' | string;
+    text?: string;
 }
 
 /** 生活记录全局设置（单例 id='main'） */
@@ -4335,8 +4359,8 @@ export interface LifeRecordSettings {
     mealPresets?: MealPreset[];
     /** 每日饮水目标（ml，默认 1600） */
     waterDailyGoalMl?: number;
-    /** 快捷杯型列表（ml，默认 [200, 350]） */
-    waterCupPresetsMl?: number[];
+    /** 饮水提醒：start 到 end 之间每隔一段响一次，喝够当天目标就不再响。 */
+    waterReminder?: LifeReminderChoice & { enabled: boolean; start: string; end: string; intervalMinutes: number };
     /** 早睡目标入睡时间（HH:MM，如 "23:30"） */
     sleepTargetBedtime?: string;
     /** 生活记录视觉主题 */
@@ -4471,7 +4495,6 @@ export interface StudyChapter {
     summary: string;
     difficulty: 'easy' | 'normal' | 'hard';
     isCompleted: boolean;
-    rawContentRange?: { start: number, end: number }; 
     content?: string; 
 }
 
@@ -4584,7 +4607,7 @@ export interface GameSession {
     lastPlayedAt: number;
 }
 
-export type MessageType = 'contract_card' | 'friend_feed_share_card' | 'friend_feed_card' | 'sully_help_card' | 'secret_note' | 'text' | 'image' | 'emoji' | 'voice' | 'collaboration_file' | 'interaction' | 'transfer' | 'system' | 'social_card' | 'chat_forward' | 'xhs_card' | 'score_card' | 'music_card' | 'mcd_card' | 'luckin_card' | 'html_card' | 'news_card' | 'vr_card' | 'trpg_card' | 'novel_card' | 'world_card' | 'sim_card' | 'phone_card' | 'webpage_card' | 'theater_card' | 'room_card' | 'life_card' | 'group_topic_card';
+export type MessageType = 'contract_card' | 'friend_feed_share_card' | 'friend_feed_card' | 'sully_help_card' | 'secret_note' | 'text' | 'image' | 'emoji' | 'voice' | 'collaboration_file' | 'interaction' | 'transfer' | 'system' | 'social_card' | 'chat_forward' | 'xhs_card' | 'score_card' | 'music_card' | 'mcd_card' | 'luckin_card' | 'html_card' | 'news_card' | 'vr_card' | 'trpg_card' | 'novel_card' | 'world_card' | 'sim_card' | 'phone_card' | 'webpage_card' | 'theater_card' | 'room_card' | 'life_card' | 'group_topic_card' | 'app_shortcut_card' | 'social_profile_card';
 
 export interface Message {
     id: number;
@@ -4612,7 +4635,7 @@ export interface EmojiCategory {
 
 export interface Emoji {
     /** Local-only editing source shared by the stickers made from this look. */
-    chibiSource?: { version: 1; projectRef: string; pose: string; sully: boolean };
+    chibiSource?: { version: 1; projectRef: string; pose: string };
     /** Original link retained when a personal backup replaces a cached URL with a local blob. */
     backupSourceUrl?: string;
     contentHash?: string;
@@ -4629,6 +4652,8 @@ export interface FullBackupData {
     friendFeedMedia?: import('./utils/activityBackup').FriendFeedMediaBackup;
     /** Text records stored in assets; restore only this allowlisted subset. */
     activityTextAssets?: import('./utils/activityBackup').ActivityTextAsset[];
+    /** 文字备份：assets 表里其余的文字记录（isTextAsset），没有专门字段的都在这里。 */
+    textAssets?: Array<{ id: string; data?: unknown }>;
     helpDeskHistory?: import('./utils/sullyHelpHistory').HelpRecord[];
     /** 纯文字备份单独携带收藏索引，不覆盖整个资源库。 */
     contentFavoritesIndex?: unknown;
@@ -4644,7 +4669,7 @@ export interface FullBackupData {
     apiConfig?: APIConfig;
     /** 查手机 App 独立 API；null/缺省时跟随聊天默认。 */
     checkPhoneApi?: APIConfig | null;
-    pushVapid?: { vapidPublicKey: string; vapidPrivateKey: string; vapidEmail?: string; updatedAt?: number; };
+    pushVapid?: { vapidPublicKey: string; vapidPrivateKey: string; vapidEmail?: string; };
     /**
      * 主动消息 2.0 的全局配置：Worker 地址、共享密钥、一键部署生成的 AMSG_MASTER_KEY、
      * 即时对话总开关。存在独立的 `ActiveMsg` 库里，所以单独占一格（见 activeMsgStore
@@ -4791,8 +4816,9 @@ export interface FullBackupData {
     roomPlates?: any[];      // 房间门牌（情景→语义固化层）
     digestReports?: any[];   // 消化日志（每角色最近 30 条）
     memoryPalaceHighWaterMarks?: Record<string, number>; // charId → lastProcessedMsgId
+    localDocuments?: Record<string, unknown>; // 个人音乐、聊天草稿和待写日记，按明确的键名恢复
     memoryPalaceProgress?: Record<string, string>; // 每角色的消化进度和最近召回回执
-    memoryPalaceFlags?: Record<string, string>; // mp_personality_tried_* / mp_first_archive_notice_* 等 UI 标记
+    memoryPalaceFlags?: Record<string, string>; // mp_personality_tried_* 标记
     cloudBackupConfig?: CloudBackupConfig;
     remoteVectorConfig?: { enabled: boolean; supabaseUrl: string; supabaseAnonKey: string; initialized: boolean };
 
@@ -4826,6 +4852,12 @@ export interface FullBackupData {
     customAppWrites?: import('./utils/customApps/types').CustomAppWriteRecord[];
     /** 媒体包：只带各 App 的图标（用户换过的再带上包里原图标的留底），恢复时补到本机已装、id 相同的 App 上。 */
     customAppIcons?: Array<{ id: string; icon: string; packageIcon?: string }>;
+    /** 媒体包：文字包会置空的图片按「表 + 主键 + 位置」收成的补丁，和本地设置里的同类图片（docs/backup-pipeline.md「媒体包按值带图」）。 */
+    imagePatches?: import('./utils/backupImagePatch').ImagePatch[];
+    localImagePatches?: Record<string, unknown>;
+    /** 媒体包：手账打卡照片和剧场人物头像，恢复时补到编号相同、缺图的记录上（utils/photoMediaRows.ts）。 */
+    trackerPhotos?: Array<{ id: string; values: Record<string, string> }>;
+    storyMaskAvatars?: Array<{ id: string; avatar: string }>;
 
     // Chat 设置（翻译 / 归档 / 润色 prompts）
     chatTranslateSourceLang?: string;
@@ -4855,7 +4887,6 @@ export interface FullBackupData {
     gotchiAccentHue?: string;  // 桌面电子宠物主题主色调偏好（tama_accent_hue，账号级 localStorage）
 
     // 独立协同工作数据库。二进制文件放在 ZIP 的 collaboration/assets/，JSON 只存索引。
-    collaborationBackupVersion?: 1;
     collaborationBackupMode?: 'text_only' | 'media_only' | 'full';
     collaborationSessions?: any[];
     collaborationMessages?: any[];
@@ -4949,9 +4980,7 @@ export interface GuidebookSession {
     currentAffinity: number;
     maxRounds: number;
     currentRound: number;
-    mode: 'manual' | 'auto';
     scenarioHint?: string;
-    recentMessageCount?: number;
     rounds: GuidebookRound[];
     openingSequence?: string;
     status: 'setup' | 'opening' | 'playing' | 'ended';
@@ -4962,7 +4991,7 @@ export interface GuidebookSession {
 
 // --- XHS FREE ROAM / AUTONOMOUS ACTIVITY TYPES ---
 
-export type XhsActionType = 'post' | 'browse' | 'search' | 'comment' | 'save_topic' | 'idle';
+export type XhsActionType = 'post' | 'browse' | 'search' | 'comment' | 'idle';
 
 export interface XhsActivityRecord {
     id: string;
@@ -4981,7 +5010,7 @@ export interface XhsActivityRecord {
         commentText?: string;
     };
     thinking: string;  // Character's internal monologue / reasoning
-    result: 'success' | 'failed' | 'skipped';
+    result: 'success' | 'failed';
     resultMessage?: string;
 }
 
@@ -5005,22 +5034,13 @@ export interface XhsOwnedPost {
     shareCount?: number;
 }
 
-export interface XhsFreeRoamSession {
-    id: string;
-    characterId: string;
-    startedAt: number;
-    endedAt?: number;
-    activities: XhsActivityRecord[];
-    summary?: string;  // AI-generated session summary
-}
-
 export interface XhsMcpConfig {
     enabled: boolean;
     mode?: 'local' | 'lite'; // 部署模式；不要再用 /api 路径推断（本地 Skills 与 Lite 都使用 /api）
     serverUrl: string;  // MCP: "http://localhost:18060/mcp" | Skills: "http://localhost:18061/api" | Lite Worker: "https://xhs-lite.<acct>.workers.dev/api"
     cookie?: string;    // Lite 模式：登录后的小红书完整 cookie（含 a1 / web_session）。仅 lite Worker 用。
     platform?: 'xhs' | 'rednote'; // Lite 自动识别出的国内小红书 / 全球 RedNote 后端
-    rnoteApiKey?: string; // Lite 模式可选：用户自己的 Rnote Key，仅用于读取真实评论。
+    rnoteApiKey?: string; // 旧设置里可能存有的 Rnote Key，不再使用。
     loggedInUserId?: string;   // 登录用户的 user_id，连接测试成功后自动获取
     loggedInNickname?: string; // 登录用户的昵称
     userXsecToken?: string;    // 连接测试时从首页推荐自动提取的 xsec_token
@@ -5062,16 +5082,6 @@ export type SimEffectCode =
     | 'secret_alliance'       // 秘密同盟
     | 'power_shift'           // 权力更迭
     | 'reconciliation';       // 和解
-
-// NPC 内驱力
-export type NPCDesire =
-    | { type: 'socialize'; targetNpcId: string }
-    | { type: 'revenge'; targetNpcId: string }
-    | { type: 'romance'; targetNpcId: string }
-    | { type: 'leave_family' }
-    | { type: 'recruit'; targetNpcId: string }
-    | { type: 'gossip_about'; targetNpcId: string }
-    | { type: 'start_rivalry'; targetNpcId: string };
 
 // 角色叙事层
 export interface CharNarrative {
@@ -5116,7 +5126,6 @@ export interface SimAction {
     reasoning?: string;       // 角色内心独白（完整原文）
     reactionToUser?: string;  // 角色对玩家操作的评价
     narrative?: CharNarrative; // 角色叙事层（LLM回合使用）
-    chainFromId?: string;     // 由哪个事件链引发
     storyKind?: SimStoryKind;
     headline?: string;
     involvedNpcIds?: string[];
@@ -5133,7 +5142,6 @@ export interface SimPendingEffect {
     effectCode: SimEffectCode;
     effectValue?: number;
     chainFrom?: string;        // 产生此效果的事件ID
-    severity?: number;         // 1-5 严重程度
     involvedNpcIds?: string[]; // 涉及的NPC
 }
 
@@ -5145,21 +5153,13 @@ export interface SimNPC {
     mood: number;        // -100 ~ 100
     familyId: string | null; // null = 独立
     profession?: SimProfession; // 纯身份标签
-    gold?: number;              // 财富指标
     // 人物故事系统
     gender?: SimGender;         // 性别（每局随机）
     bio?: string;               // 人物简介（1-2句）
     backstory?: string;         // 背景故事（2-3句）
     // 内驱力系统
-    desires?: NPCDesire[];      // 当前欲望
     grudges?: string[];         // 记仇对象 NPC IDs
     crushes?: string[];         // 暗恋对象 NPC IDs
-    // 向后兼容旧存档（迁移时删除）
-    energy?: number;
-    skills?: SimSkills;
-    inventory?: Record<string, number>;
-    currentActivity?: SimActivity;
-    activityResult?: string;
 }
 
 export interface SimFamily {
@@ -5182,11 +5182,6 @@ export type SimProfession = 'programmer' | 'designer' | 'finance' | 'influencer'
 
 export type SimGender = 'male' | 'female' | 'nonbinary';
 
-// 保留但不再使用的旧类型（存档兼容）
-export type SimActivity = 'farming' | 'mining' | 'fishing' | 'crafting' | 'socializing' | 'resting' | 'foraging' | 'trading';
-export interface SimSkills { farming: number; mining: number; fishing: number; crafting: number; social: number; foraging: number; }
-export interface SimBuilding { id: string; type: string; name: string; x: number; y: number; level: number; familyId?: string; }
-
 export interface SimFestival {
     name: string;
     season: SimSeason;
@@ -5196,21 +5191,6 @@ export interface SimFestival {
     moodBonus: number;
     relBonus: number;
     chaosChange: number;
-}
-
-// 离线回顾事件
-export interface OfflineRecapEvent {
-    day: number;
-    season: SimSeason;
-    timeOfDay: SimTimeOfDay;
-    headline: string;          // 戏剧性标题
-    description: string;       // 事件描述
-    involvedNpcs: { name: string; emoji: string }[];
-    eventType: SimEventType | SimEffectCode;
-    moodChanges?: Record<string, number>;   // npcId -> delta
-    relChanges?: { a: string; b: string; delta: number }[];
-    chaosChange?: number;
-    narrativeQuote?: string;   // 离线模板旁白
 }
 
 export interface LifeSimState {
@@ -5238,11 +5218,5 @@ export interface LifeSimState {
     timeOfDay?: SimTimeOfDay;
     weather?: SimWeather;
     lastFestival?: string;  // 上次触发的节日名
-    // 离线模拟
     lastActiveTimestamp?: number; // 上次活跃时间
-    offlineRecap?: OfflineRecapEvent[]; // 离线回顾数据
-    // 旧字段（存档兼容，运行时忽略）
-    buildings?: SimBuilding[];
-    worldInventory?: Record<string, number>;
-    worldGold?: number;
 }

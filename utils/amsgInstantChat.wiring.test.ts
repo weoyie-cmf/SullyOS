@@ -162,10 +162,10 @@ describe('useChatAI 的分流接缝', () => {
     // MCP 地址够不着，这一轮留在本地是对的。哪一种没留痕，都是「开关亮着、消息照常出来」的
     // 静默分流，用户查无可查。
     const routing = routingSrc();
-    // 点单那三个来源和 payload.flags 同源，只是算得更早；SAR 那一条看的是模块计划 +
+    // 聊天点单和麦当劳窗口这两个来源和 payload.flags 同源，只是算得更早；SAR 那一条看的是模块计划 +
     // 那台 Worker 的 bundle 结论（见下面那条专门的用例）。
     for (const source of [
-      'luckinChatRef?.current?.active', 'mcdMiniOpen', 'luckinMiniOpen',
+      'luckinChatRef?.current?.active', 'mcdMiniOpen',
       'sarModulePlan.requiresEnvelope', 'instantChatReadiness.workerBundleCurrent === false',
     ]) {
       expect(routing).toContain(source);
@@ -224,7 +224,7 @@ describe('useChatAI 的分流接缝', () => {
 
   it('作废回执在 202 之后只记账不销账（受理 ≠ 角色读到过）', () => {
     // 202 只说明云端收下了。那一轮照样可能空输出被判 skip-push、或 fire 重试打光标 failed，
-    // 回执不会重新注入——用户只收到「[即时对话没能完成…]」并重发，而重发那一轮已经没有
+    // 回执不会重新注入——用户只收到「[即时对话未完成…]」并重发，而重发那一轮已经没有
     // 回执可注入，角色永远不知道那条任务被作废过，聊天里许下的承诺就这么消失。
     // 正确时机是回复真的落库之后（跟本地路径同一口径），所以这里只落台账。
     const branch = branchSrc();
@@ -265,7 +265,7 @@ describe('useChatAI 的分流接缝', () => {
     expect(branch).toContain('sarModule: amsgSarSnapshot');
     // USER_SURFACE 目标必须和 buildChatRequestPayload 的 historyMsgs 是同一个变量，
     // 不然快照里的 id 和模型看到的列表对不上，外显会贴错消息。
-    expect(chatAiSrc).toMatch(/historyMsgs:\s*contextMsgs,\s*\n\s*recentMsgsHint:/);
+    expect(chatAiSrc).toMatch(/historyMsgs:\s*contextMsgs,\s*\n\s*contextLimit:/);
     expect(branch).toMatch(/historyMsgs:\s*contextMsgs/);
     // 重掷：效果照用、不推进回合，和本地路径那句 if (!skipEmotionInjection) 同一个值。
     expect(branch).toMatch(/reroll:\s*skipEmotionInjection/);
@@ -284,9 +284,10 @@ describe('useChatAI 的分流接缝', () => {
     expect(branchSrc()).toMatch(/showError\(/);
   });
 
-  it('受理成功那一轮不再打脏重传 fire_pack', () => {
+  // 重新生成例外：上传的那份不带旧回复，停止或失败后要按本机实际内容补传。
+  it('受理成功那一轮不再打脏重传 fire_pack（重新生成除外）', () => {
     expect(branchSrc()).toContain('instantChatAccepted = true');
-    expect(chatAiSrc).toMatch(/if \(!instantChatAccepted\) \{[\s\S]{0,200}markAmsgStateDirty\(/);
+    expect(chatAiSrc).toMatch(/if \(!instantChatAccepted \|\| replaces\.length\) \{[\s\S]{0,300}markAmsgStateDirty\(/);
   });
 
   // 情绪评估跟着这一轮一起上云：用户发完就能关页面，评估在 worker 里跑完，结果随
@@ -341,7 +342,7 @@ describe('Chat 界面的语音自动合成', () => {
 });
 
 describe('设置页那一道门', () => {
-  it('版本门槛只有这一处：探 /config-check 的 instantChat 标志', () => {
+  it('版本门槛只有这一处：探 /config-check 的能力标志', () => {
     expect(settingsSrc).toContain('probeInstantChatSupport');
     // 逐调用预检会让每发一条消息多一次网络往返，而且探失败时分不清是旧版还是网抖。
     expect(chatAiSrc).not.toContain('probeInstantChatSupport');

@@ -3,7 +3,7 @@
  * 组件库面板里的「组件样式」编辑器、桌面上挂样式的地方和协同工作的「桌面组件样式」制作器共用这里。
  *
  * 校验在共用的作用域检查（每条选择器以 .sully-widget 开头，utils/scopedCss.ts）之前另加两道闸，只管这里，不动共用的那份：
- * - 不联网：拒绝 @import、image-set()、expression()、javascript:，url() 里只放行 data: 和 #片段（与模板 css 共用 findUnsafeCss）。
+ * - 不联网：拒绝 @import、image-set()、src()、image()、expression()、javascript:，url() 里只放行 data: 和 #片段（与模板 css 共用 findUnsafeCss）。
  *   样式插在主页面上，属性选择器配外链背景图能把主页面元素的属性值逐字探测出去；桌面组件的可访问名称这类属性
  *   可能带用户内容，所以这里不放行任何外链。
  * - 不支持嵌套规则和 & 选择器：按 CSS Nesting 规范，`.sully-widget{ :has(&){…} }` 等于 `:has(.sully-widget)`，
@@ -50,18 +50,19 @@ export const LAUNCHER_WIDGET_CSS_SELECTOR_GROUPS: ReadonlyArray<{ label: string;
         selectors: ['.sully-widget-card', ...LAUNCHER_WIDGET_LOOKS.map(look => `.sully-widget-card[data-widget-look="${look}"]`)],
     },
     { label: '信息组件的部件', selectors: LAUNCHER_WIDGET_PART_CLASSES },
-    { label: '模板组件的外框（模板内容在隔离框里，样式改不到）', selectors: ['.sully-widget-template'] },
+    { label: '模板组件的外框（模板内容位于隔离框中，样式无法修改）', selectors: ['.sully-widget-template'] },
 ];
 
 const invalid = (message: string): CssValidationResult => ({ isValid: false, errors: [message], errorLines: [], importantCount: 0 });
 
 function unsafeCssMessage(issue: UnsafeCssIssue): string {
     switch (issue.kind) {
-        case 'import': return '组件样式里不能用 @import。组件样式不能加载外部资源，请把需要的样式直接写进来。';
-        case 'expression': return '组件样式里不能用 expression()。';
-        case 'javascript': return '组件样式里不能出现 javascript: 地址。';
-        case 'image-set': return '组件样式里不能用 image-set()，请直接写 url(data:...)。';
-        default: return `组件样式里 url(${issue.url.slice(0, 60)}) 不能用。组件样式不能联网，url() 里只能放 data: 开头的内嵌图片或字体，或者 #id 这样的片段引用。`;
+        case 'import': return '组件样式不支持 @import。组件样式无法加载外部资源，请直接写入所需样式。';
+        case 'expression': return '组件样式不支持 expression()。';
+        case 'javascript': return '组件样式中不允许出现 javascript: 地址。';
+        case 'image-set': return '组件样式不支持 image-set()，请直接使用 url(data:...)。';
+        case 'src': return '组件样式不支持 src() 和 image()，请直接使用 url(data:...)。';
+        default: return `组件样式中的 url(${issue.url.slice(0, 60)}) 无法使用。组件样式不支持联网，url() 仅支持 data: 开头的内嵌图片或字体，或 #id 形式的片段引用。`;
     }
 }
 
@@ -109,15 +110,15 @@ function hasNestedRules(css: string): boolean {
 
 /** 保存、挂到页面和协同安装前都走这一个校验。空文本算合法。 */
 export function validateLauncherWidgetCss(css: unknown): CssValidationResult {
-    if (typeof css !== 'string') return invalid('组件样式要是一段 CSS 文本。');
-    if (css.length > MAX_LAUNCHER_WIDGET_CSS_LENGTH) return invalid('组件样式太长了，最多 1 MB。');
-    if (/<\/?(?:script|style|html|iframe)\b/i.test(css)) return invalid('组件样式里不能出现 <script>、<style>、<html>、<iframe> 这类标签，只写 CSS。');
+    if (typeof css !== 'string') return invalid('组件样式应为 CSS 文本。');
+    if (css.length > MAX_LAUNCHER_WIDGET_CSS_LENGTH) return invalid('组件样式过长，最多 1 MB。');
+    if (/<\/?(?:script|style|html|iframe)\b/i.test(css)) return invalid('组件样式中不允许出现 <script>、<style>、<html>、<iframe> 等标签，请仅填写 CSS。');
     // 不联网：防属性选择器配外链背景图把主页面上的属性值带出去
     const unsafe = findUnsafeCss(css);
     if (unsafe) return invalid(unsafeCssMessage(unsafe));
     // 不支持嵌套：防 `:has(&)` 这类写法把作用域翻到 .sully-widget 外面
     if (hasNestedRules(css)) {
-        return invalid('组件样式不支持嵌套规则和 & 选择器。每条规则单独写，从 .sully-widget 或 .sully-widget-* 起笔；@media、@supports、@container、@layer 里面可以放普通规则。');
+        return invalid('组件样式不支持嵌套规则和 & 选择器。每条规则需单独编写，并以 .sully-widget 或 .sully-widget-* 开头；@media、@supports、@container、@layer 中可包含普通规则。');
     }
     return validateScopedCss(css, LAUNCHER_WIDGET_CSS_SCOPE_REGEX, LAUNCHER_WIDGET_CSS_SCOPE_HINT);
 }

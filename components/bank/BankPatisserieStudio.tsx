@@ -37,7 +37,7 @@ import { CafeDrinkGlass } from './CafeDrinkGlass';
 import { CafeStirBar } from './CafeStirBar';
 import {
     AtelierPartStrip,
-    CAKE_COLOR_CHANNELS,
+    CAKE_FALLBACK_COLORS,
     CAKE_PRESET_STYLES,
     CAKE_SLOT_LABELS,
     buildCakePresetLayers,
@@ -274,7 +274,7 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
         if (
             !(await onRequestConfirm({
                 title: '解锁进阶食材包？',
-                message: '花 ' + cost + ' 甜点币解锁本品类的全部进阶食材。',
+                message: '消耗 ' + cost + ' 甜点币解锁本品类的全部进阶食材。',
                 confirmText: '解锁',
             }))
         )
@@ -373,9 +373,7 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
             const meta = CATEGORY_META.find((c) => c.key === activeCategory)!;
             const layerSnapshot: Record<string, string | null> = {};
             for (const slot of currentCatSpec.slots) {
-                const pid = currentSelection[slot.key];
-                const found = pid ? slot.items.find((it) => it.id === pid) : null;
-                layerSnapshot[slot.key] = found && !found.src.startsWith('data:') ? found.id : pid || null;
+                layerSnapshot[slot.key] = currentSelection[slot.key] || null;
             }
 
             const normalizedCraft =
@@ -402,10 +400,7 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
             const dishStats = evaluateCreationStats(newCreation, currentCatSpec);
             let listed = false;
             await onUpdateShop((prev) => {
-                const prevStudio = prev.patisserieStudio || {
-                    layoutMode: 'editorial',
-                    savedCreations: [],
-                };
+                const prevStudio = prev.patisserieStudio!;
                 if (prevStudio.savedCreations.length >= cafeRank(prev).capacity) return prev;
                 const known = prevStudio.discoveredStamps || [];
                 const found = dishStats.stamps.filter((id) => !known.includes(id));
@@ -415,7 +410,6 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
                 const nextList = [newCreation, ...prevStudio.savedCreations];
                 return {
                     ...prev,
-                    appeal: (prev.appeal || 100) + 8,
                     actionPoints: prev.actionPoints + earned * 50,
                     patisserieStudio: {
                         ...prevStudio,
@@ -568,8 +562,8 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
         CATEGORY_META.find((m) => m.key === activeCategory)!.defaultPrice +
         Object.values(currentSelection).filter(Boolean).length * 2;
 
-    const activeCakeColorChannel =
-        activeCategory === 'cake' && activeSlot ? CAKE_COLOR_CHANNELS[activeSlot.key] : undefined;
+    const activeCakeFallbackColor =
+        activeCategory === 'cake' && activeSlot ? CAKE_FALLBACK_COLORS[activeSlot.key] : undefined;
     const activePart = activeSlot?.items.find(part => part.id === currentSelection[activeSlot.key]);
 
     const workbench = (
@@ -733,7 +727,7 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
                         }}
                     >
                         {flavor.tags.length > 0 && (
-                            <small style={{ fontSize: 11, opacity: 0.7 }}>
+                            <small style={{ fontSize: 12, opacity: 0.85 }}>
                                 风味印记：{flavor.tags.slice(0, 6).join(' · ')}
                             </small>
                         )}
@@ -778,12 +772,12 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
                             </div>
 
                         </div>
-                        {activeCakeColorChannel && activeSlot && activePart && activePart.id !== 'cake_s00_p00' && (
+                        {activeCakeFallbackColor && activeSlot && activePart && activePart.id !== 'cake_s00_p00' && (
                             <CakePartColors key={activePart.id}
                                 part={activePart}
                                 label={CAKE_SLOT_LABELS[activeSlot.key] || activeSlot.label}
                                 value={cakeColors[activePart.id]}
-                                fallback={activeCakeColorChannel[1]}
+                                fallback={activeCakeFallbackColor}
                                 onChange={color => setCakeColors(prev => {
                                     const next = { ...prev };
                                     if (color) next[activePart.id] = color;
@@ -1046,7 +1040,7 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
                             </strong>
                             <button
                                 type="button"
-                                className="atelier-icon-btn"
+                                className="before:absolute before:-inset-[3px] before:content-[''] atelier-icon-btn"
                                 aria-label="关闭面板"
                                 onClick={() => setDrawer(null)}
                             >
@@ -1074,7 +1068,7 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
                                                     type="button"
                                                     onClick={() => void handleDeleteCreation(item)}
                                                     title="移除这款作品"
-                                                    className="absolute top-1.5 right-1.5 p-1 rounded-full opacity-60 hover:opacity-100"
+                                                    className="z-10 before:absolute before:-top-1.5 before:-right-1.5 before:-bottom-3.5 before:-left-3.5 before:content-[''] absolute top-1.5 right-1.5 p-1 rounded-full opacity-60 hover:opacity-100"
                                                 >
                                                     <Trash size={12} />
                                                 </button>
@@ -1093,10 +1087,10 @@ export const BankPatisserieStudio: React.FC<BankPatisserieStudioProps> = ({
                                                         item.cakeColors,
                                                         item.drinkCraft,
                                                     )}
-                                                    <span className="text-[11px] font-semibold mt-1 line-clamp-1">
+                                                    <span className="text-xs font-semibold mt-1 line-clamp-1">
                                                         {item.name}
                                                     </span>
-                                                    <span className="text-[10px] opacity-70">
+                                                    <span className="text-[11px] opacity-85">
                                                         {currencySymbol}
                                                         {item.price}
                                                     </span>

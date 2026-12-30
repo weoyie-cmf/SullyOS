@@ -14,11 +14,12 @@ import {createSpaceStorage, isSharedSpaceKey, rawSpaceStorage, SESSION_SPACE_ID}
 import {isCanaryDeviceStorageKey} from '../releaseChannel';
 
 const mocks=vi.hoisted(()=>({
-    plugin:{getStatus:vi.fn(), start:vi.fn(), changeLook:vi.fn(), stop:vi.fn(), requestPermission:vi.fn(), screenshots:vi.fn(), finishScreenshot:vi.fn(async()=>{}), update:vi.fn(), consumeMenu:vi.fn(),setPetGrips:vi.fn(async()=>{})},
+    plugin:{getStatus:vi.fn(), start:vi.fn(), changeLook:vi.fn(), stop:vi.fn(), requestPermission:vi.fn(), screenshots:vi.fn(), finishScreenshot:vi.fn(async()=>{}), update:vi.fn(), consumeMenu:vi.fn(),setPetGrips:vi.fn(async()=>{}), care:vi.fn(async()=>{})},
     receive:undefined as undefined|((arg:{kind:string;ticket:string;petId:string})=>Promise<void>),
     platform:vi.fn(), available:vi.fn(), render:vi.fn(), event:vi.fn(), restore:vi.fn(), sync:vi.fn(),
     os:vi.fn(), reader:vi.fn(), overlay:vi.fn(),
 }));
+vi.mock('../../context/osStatus',()=>({useOSStatus:(select:(state:unknown)=>unknown)=>select(mocks.os())}));
 vi.mock('../../context/OSContext',()=>({useOS:mocks.os}));
 vi.mock('./petSubscription',()=>({readActivePets:vi.fn(),usePetReader:mocks.reader}));
 vi.mock('../../components/desktopPet/DesktopPetStage',()=>({default:function Stage(){
@@ -191,8 +192,8 @@ it('授权返回仍需手动开启，通知栏收回后刷新显示，桥只收�
     const click=()=>act(async()=>{host.querySelector('button')!.click();});
     const focus=()=>act(async()=>{window.dispatchEvent(new Event('focus'));});
     try {
-        await act(async()=>root.render(createElement(AndroidPetControl,{char,members:[char],size:94,loading:false})));
-        expect(host.textContent).toContain('去授权');
+        await act(async()=>root.render(createElement(AndroidPetControl,{char,members:[char],size:94})));
+        expect(host.textContent).toContain('前往授权');
         await click();
         expect(plugin.requestPermission).toHaveBeenCalledOnce();
         await focus();
@@ -228,8 +229,8 @@ it('放出前说明目录授权，放出后可以跳过，取消和失败不算�
     const choose='选择截图文件夹';
     try {
         status.granted=false;
-        await act(async()=>root.render(createElement(AndroidPetControl,{char,members:[char],size:94,loading:false})));
-        expect(host.textContent).toContain('去授权');
+        await act(async()=>root.render(createElement(AndroidPetControl,{char,members:[char],size:94})));
+        expect(host.textContent).toContain('前往授权');
         expect(host.textContent).toContain('截图后问我');
         expect(host.textContent).toContain('Screenshots');
         expect(button(choose)).toBeUndefined();
@@ -291,7 +292,7 @@ it('只在首次选目录时记住随机标记，收回后放出自动恢复，�
     const root=createRoot(host);
     const click=async(text:string)=>act(async()=>{Array.from(host.querySelectorAll('button')).find(b=>b.textContent?.includes(text))!.click();});
     try {
-        await act(async()=>root.render(createElement(AndroidPetControl,{char,members:[char],size:94,loading:false})));
+        await act(async()=>root.render(createElement(AndroidPetControl,{char,members:[char],size:94})));
         await click('放到手机桌面');
         plugin.screenshots.mockResolvedValueOnce({...status,cancelled:true});
         await click('选择截图文件夹');
@@ -421,9 +422,9 @@ it('自己的桌宠只显示截图提醒适用范围，不弹目录引导',async
     const host=document.createElement('div');
     const root=createRoot(host);
     try {
-        await act(async()=>root.render(createElement(AndroidPetControl,{char:self,members:[self],size:94,loading:false})));
+        await act(async()=>root.render(createElement(AndroidPetControl,{char:self,members:[self],size:94})));
         await act(async()=>{host.querySelector('button')!.click();});
-        expect(host.textContent).toContain('自己的桌宠不能看图');
+        expect(host.textContent).toContain('自己的桌宠无法识图');
         expect(host.textContent).not.toContain('选择截图文件夹');
         expect(host.textContent).not.toContain('暂时跳过');
         expect(plugin.screenshots).not.toHaveBeenCalled();
@@ -440,6 +441,29 @@ it('关闭面板或移出阵容会取消迟到的造型，收回已放出的伙�
     await startAndroidPet(char,90,()=>true);
     syncReleasedAndroidPets(['another']);
     expect(plugin.stop).toHaveBeenCalledOnce();
+});
+
+it.each([undefined,false,true])('启动与更新均按安卓壳能力传递互动短句，兼容旧白名单 %s',async extended=>{
+    status.extendedReactions=extended;
+    const state=emptyPets();
+    state.auto=false;
+    state.corpora={[char.id]:{
+        pout:[' 不许再戳了 ','<script>'],sleepy:['困了'],wake:['几点啦？'],snack:['甜的！'],
+        duoGreet:['秘密同伴'],afterSnack:['秘密{名称}'],observe:['秘密闲聊'],
+    }, other:{pout:['秘密语料']}};
+    await startAndroidPet(char,82,()=>true,state);
+    const first=plugin.start.mock.calls[0][0];
+    const old=['hello','lift','pat','release','dizzy'];
+    const keys=extended?[...old,'pout','sleepy','wake','snack']:old;
+    expect(Object.keys(first.lines).sort()).toEqual(keys.sort());
+    if(extended)expect(first.lines).toMatchObject({pout:['不许再戳了'],sleepy:['困了'],wake:['几点啦？'],snack:['甜的！']});
+    state.corpora[char.id].wake=['早安'];
+    state.scalePx=116;
+    syncReleasedAndroidPets([char.id],state);
+    const next=plugin.update.mock.calls[0][0];
+    expect(Object.keys(next.lines).sort()).toEqual(keys);
+    if(extended)expect(next.lines.wake).toEqual(['早安']);
+    expect(JSON.stringify([first,next])).not.toMatch(/private|秘密|测试伙伴|script/);
 });
 
 it('按伙伴筛选语料，关闭碎碎念不带闲聊文本，修改大小、活动方式和开关后仅更新配置',async()=>{

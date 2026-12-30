@@ -159,8 +159,6 @@ export interface ImportResult {
     vectors: number;
     /** 并入目标角色门牌的条目数（受各门牌容量上限约束，同文本去重） */
     roomPlateEntries: number;
-    /** 文件里带了向量但本次因模型不符等原因未启用语义检索时的提示（保留字段，当前恒空） */
-    warning?: string;
 }
 
 function genNodeId(): string {
@@ -189,7 +187,7 @@ export async function importMemoryPalace(
     targetCharId: string,
 ): Promise<ImportResult> {
     if (!isMemoryPalaceExportFile(file)) {
-        throw new Error('文件格式不对：不是 SullyOS·糯米机 记忆宫殿导出文件');
+        throw new Error('文件格式有误：不是 SullyOS·糯米机 记忆宫殿导出文件');
     }
 
     // 跨全部角色收集老 ID → 新 ID 映射（节点 / 事件盒）
@@ -280,7 +278,7 @@ export async function importMemoryPalace(
     }
 
     // 批量写入（MemoryNodeDB.saveMany 会顺带建 BM25 倒排索引）
-    if (nodesToSave.length) await MemoryNodeDB.saveMany(nodesToSave);
+    if (nodesToSave.length) await MemoryNodeDB.saveMany(nodesToSave, { imported: true });
     if (vectorsToSave.length) await MemoryVectorDB.saveMany(vectorsToSave);
     if (boxesToSave.length) await EventBoxDB.saveMany(boxesToSave);
     for (const a of antsToSave) await AnticipationDB.save(a);

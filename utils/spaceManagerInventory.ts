@@ -290,6 +290,7 @@ export async function scanPictureInventory(characters:CharacterProfile[], signal
                     if (coverTables.has(store) && path.length===1 && field==='coverImage')
                         return emit(obj,path,'cover',store==='songs'?'写歌 · '+(row.title || '未命名作品'):store==='daily_schedule'?'日程封面':'纪念日封面');
                     if (store==='life_records' && path.join('.')==='photoRef') return emit(obj,path,'photo','生活记录配图');
+                    if (store==='tracker_entries') return emit(obj,path,'inspect','打卡照片');
                     if (isInline(obj) || imageField.test(path.join('.')) || isToken(obj))
                         emit(obj,path,'inspect',category==='favorites'?'收藏图片':backupAssetField(field).slice(0,24));
                     return;
@@ -323,10 +324,9 @@ export async function scanPictureInventory(characters:CharacterProfile[], signal
             }
         }
         for(const cover of await listMusicCovers()) visit('music',{id:cover.key,charId:cover.charId,source:cover.source,title:cover.title,value:cover.value});
-        for(const key of ['os_theme','custom_icons','os_custom_icons','tama_style','companion_frame','companion_layout','mg_style']) {
-            const data=localStorage.getItem(key);
-            if(!data)continue;
-            try{visit('local',{id:key,data:JSON.parse(data)});}catch{ /* malformed preferences are left alone */ }
+        const themeData=localStorage.getItem('os_theme');
+        if(themeData){
+            try{visit('local',{id:'os_theme',data:JSON.parse(themeData)});}catch{ /* malformed preferences are left alone */ }
         }
         progress?.(tables.length,tables.length+2);
         trace.step('核对文件与收藏');

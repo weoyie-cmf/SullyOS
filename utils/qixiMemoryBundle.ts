@@ -4,6 +4,7 @@ import { ContextBuilder } from './context';
 import { DB } from './db';
 import { injectMemoryPalace } from './memoryPalace/pipeline';
 import { safeFetchJson } from './safeApi';
+import { logShownInPlace, readFailureAdvice } from './requestFailure';
 import { parseQixiJsonObject } from './qixiJson';
 import { parseQixiBridge, type QixiBridgeBundle } from './qixiBridge';
 
@@ -108,16 +109,16 @@ export interface QixiScenePayload {
     charSelectionIds: string[];
 }
 
-export const qixiTransitionLines = (_sceneId: QixiSceneId, scene: QixiScenePayload): string[] =>
+export const qixiTransitionLines = (scene: QixiScenePayload): string[] =>
     scene.transitionLines || [];
 
-export const qixiCharVisibleText = (_sceneId: QixiSceneId, scene: QixiScenePayload): string =>
+export const qixiCharVisibleText = (scene: QixiScenePayload): string =>
     scene.charVisibleText?.trim() || '';
 
 export const qixiCharMutter = (scene: QixiScenePayload): string =>
     scene.charMutter?.trim() || '';
 
-export const qixiCharQuips = (_sceneId: QixiSceneId, scene: QixiScenePayload): string[] =>
+export const qixiCharQuips = (scene: QixiScenePayload): string[] =>
     scene.charQuips || [];
 
 export interface QixiMemoryBundle {
@@ -132,16 +133,12 @@ export interface QixiMemoryBundle {
     /** Generated with rooms 05–07 in the same Part 1b response; never needs a separate API call. */
     bridge?: QixiBridgeBundle;
     personalizedSceneIds: QixiSceneId[];
-    /** Non-fatal field-level repairs applied after schema parsing. */
-    repairNotes?: string[];
     generatedAt: number;
     contextSignature: string;
 }
 
 export interface QixiMemoryPreparation {
     bundle: QixiMemoryBundle;
-    usedFallback: boolean;
-    reason?: string;
 }
 
 export type QixiMemoryGenerationPhase = 'first' | 'second' | 'third';
@@ -187,7 +184,7 @@ const simpleHash = (value: string): string => {
     return (hash >>> 0).toString(36);
 };
 
-export function createQixiFallbackBundle(contextSignature = '', charLayerColor = QIXI_FALLBACK_CHAR_LAYER_COLOR): QixiMemoryBundle {
+export function createQixiFallbackBundle(): QixiMemoryBundle {
     const emptyScenes = Object.fromEntries(QIXI_SCENE_IDS.map((sceneId): [QixiSceneId, QixiScenePayload] => [sceneId, {
         transitionLines: [],
         sharedObject: '',
@@ -202,14 +199,14 @@ export function createQixiFallbackBundle(contextSignature = '', charLayerColor =
         version: QIXI_MEMORY_BUNDLE_VERSION,
         source: 'fallback',
         openingChat: [],
-        charLayerColor: normalizeCharLayerColor(charLayerColor),
+        charLayerColor: QIXI_FALLBACK_CHAR_LAYER_COLOR,
         charPerformance: normalizeCharPerformance(null),
         evidence: [],
         artifacts: [],
         scenes: emptyScenes,
         personalizedSceneIds: [],
         generatedAt: Date.now(),
-        contextSignature,
+        contextSignature: '',
     };
 }
 
@@ -389,7 +386,7 @@ export function parseQixiMemoryBundle(
     raw: string,
     contextSignature = '',
     onFailure?: (reason: string) => void,
-    userName = 'User',
+    userName = '对方',
 ): QixiMemoryBundle | null {
     const fail = (reason: string): null => {
         onFailure?.(reason);
@@ -447,7 +444,7 @@ export function parseQixiMemoryBundle(
         contextSignature,
     };
     if (parsed.bridge !== undefined) {
-        const bridge = parseQixiBridge(JSON.stringify(parsed.bridge), bundle, userName);
+        const bridge = parseQixiBridge(JSON.stringify(parsed.bridge), userName);
         if (!bridge) return fail('bridge JSON 无法解析为双岸鹊桥');
         bundle.bridge = bridge;
     }
@@ -458,7 +455,7 @@ export function parseQixiProgressiveMemoryBundle(
     baseChunk: any,
     generatedScenes: Partial<Record<QixiSceneId, QixiScenePayload>>,
     contextSignature = '',
-    userName = 'User',
+    userName = '对方',
     onFailure?: (reason: string) => void,
 ): QixiMemoryBundle | null {
     return parseQixiMemoryBundle(JSON.stringify({
@@ -654,16 +651,19 @@ const formatRecentMessages = (messages: Message[]): string => messages
     .join('\n')
     .slice(-24000);
 
+/** 已通过校验的分段回复。重新生成时带回来，做完的分段不再请求。 */
+export type QixiCompletedPhases = Partial<Record<'first' | 'second', { content: string; finishReason: string }>>;
+
 export async function prepareQixiMemoryBundle(
     char: CharacterProfile,
     user: UserProfile,
     apiConfig: APIConfig,
     options: {
         forceRegenerate?: boolean;
-        strict?: boolean;
         onRecallComplete?: () => void;
         onPhaseReady?: (phase: QixiMemoryGenerationPhase, bundle: QixiMemoryBundle) => void;
         userLayerColor?: string;
+        completedPhases?: QixiCompletedPhases;
     } = {},
 ): Promise<QixiMemoryPreparation> {
 
@@ -674,11 +674,11 @@ export async function prepareQixiMemoryBundle(
     if (!options.forceRegenerate && cached?.contextSignature === contextSignature) {
         options.onRecallComplete?.();
         options.onPhaseReady?.('third', cached);
-        return { bundle: cached, usedFallback: cached.source === 'fallback' };
+        return { bundle: cached };
     }
 
     if (!apiConfig.baseUrl || !apiConfig.apiKey || !apiConfig.model) {
-        throw new Error('Part 1 无法生成：请先配置可用的模型 API。');
+        throw new Error('尚未配置 API。请在「设置」中填写后重试。');
     }
 
     try {
@@ -707,7 +707,10 @@ export async function prepareQixiMemoryBundle(
         const recent = formatRecentMessages(messages);
 
         const endpoint = `${apiConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+        const completed = options.completedPhases ?? {};
         const requestPhase = async (phase: 'first' | 'second' | 'third', userContent: string) => {
+            const done = phase === 'third' ? undefined : completed[phase];
+            if (done) return done;
             const data = await safeFetchJson(
                 endpoint,
                 {
@@ -725,6 +728,7 @@ export async function prepareQixiMemoryBundle(
                         stream: true,
                     }),
                     __sullyFixedOutputLimit: true,
+                    __sullyShownInPlace: true,
                 },
                 0,
                 QIXI_PART1_TIMEOUT_MS,
@@ -744,7 +748,7 @@ export async function prepareQixiMemoryBundle(
             const content = data?.choices?.[0]?.message?.content;
             const finishReason = data?.choices?.[0]?.finish_reason || 'unknown';
             if (typeof content !== 'string') {
-                throw new Error(`Part 1 ${phase === 'first' ? '前两站' : phase === 'second' ? '中三站' : '后两站与鹊桥'}响应正文不是字符串（finish_reason=${finishReason}, output_chars=0）`);
+                throw new Error('模型返回内容为空。请重新生成此部分。', { cause: `${phase}: finish_reason=${finishReason}, content 不是字符串` });
             }
             return { content, finishReason };
         };
@@ -761,13 +765,14 @@ export async function prepareQixiMemoryBundle(
             QIXI_PART1_FIRST_SCENE_IDS,
         );
         if (!firstChunk || !hasPlayablePhaseScenes(firstChunk, QIXI_PART1_FIRST_SCENE_IDS)) {
-            throw new Error(`Part 1 前两站正文无法读取（finish_reason=${firstResponse.finishReason}, output_chars=${firstResponse.content.length}）`);
+            throw new Error('前两站的内容格式有误。请重新生成此部分。', { cause: `finish_reason=${firstResponse.finishReason}, output_chars=${firstResponse.content.length}` });
         }
         let firstParseFailure = '未知结构错误';
         const firstBundle = parseQixiProgressiveMemoryBundle(firstChunk, firstChunk.scenes, contextSignature, user.name, reason => { firstParseFailure = reason; });
         if (!firstBundle) {
-            throw new Error(`Part 1 前两站内容无效（finish_reason=${firstResponse.finishReason}, output_chars=${firstResponse.content.length}, schema=${firstParseFailure}）`);
+            throw new Error('前两站的内容格式有误。请重新生成此部分。', { cause: `finish_reason=${firstResponse.finishReason}, output_chars=${firstResponse.content.length}, schema=${firstParseFailure}` });
         }
+        completed.first = firstResponse;
         // The first playable slice is ready. Deliver it before opening the next
         // serial request so Flappy never waits for all three generations.
         options.onPhaseReady?.('first', firstBundle);
@@ -789,14 +794,15 @@ export async function prepareQixiMemoryBundle(
             QIXI_PART1_SECOND_SCENE_IDS,
         );
         if (!secondChunk || !hasPlayablePhaseScenes(secondChunk, QIXI_PART1_SECOND_SCENE_IDS)) {
-            throw new Error(`Part 1 中三站正文无法读取（finish_reason=${secondResponse.finishReason}, output_chars=${secondResponse.content.length}）`);
+            throw new Error('中三站的内容格式有误。请重新生成此部分。', { cause: `finish_reason=${secondResponse.finishReason}, output_chars=${secondResponse.content.length}` });
         }
         const secondScenes = { ...firstChunk.scenes, ...secondChunk.scenes };
         let secondParseFailure = '未知结构错误';
         const secondBundle = parseQixiProgressiveMemoryBundle(firstChunk, secondScenes, contextSignature, user.name, reason => { secondParseFailure = reason; });
         if (!secondBundle) {
-            throw new Error(`Part 1 中三站内容无效（finish_reason=${secondResponse.finishReason}, output_chars=${secondResponse.content.length}, schema=${secondParseFailure}）`);
+            throw new Error('中三站的内容格式有误。请重新生成此部分。', { cause: `finish_reason=${secondResponse.finishReason}, output_chars=${secondResponse.content.length}, schema=${secondParseFailure}` });
         }
+        completed.second = secondResponse;
         // Call 3 is still strictly downstream of Call 2, but React receives the
         // accepted middle rooms before the third request starts.
         options.onPhaseReady?.('second', secondBundle);
@@ -824,7 +830,7 @@ export async function prepareQixiMemoryBundle(
             || !hasCollection(thirdChunk.bridge?.userMagpies)
             || !hasCollection(thirdChunk.bridge?.charMagpies)
             || !thirdChunk.bridge?.finalMagpie) {
-            throw new Error(`Part 1 后两站与鹊桥结构无效（finish_reason=${thirdResponse.finishReason}, output_chars=${thirdResponse.content.length}）`);
+            throw new Error('后两站与鹊桥的内容格式有误。请重新生成此部分。', { cause: `finish_reason=${thirdResponse.finishReason}, output_chars=${thirdResponse.content.length}` });
         }
 
         const mergedContent = JSON.stringify({
@@ -835,13 +841,14 @@ export async function prepareQixiMemoryBundle(
         let parseFailureReason = '未知结构错误';
         const bundle = parseQixiMemoryBundle(mergedContent, contextSignature, reason => { parseFailureReason = reason; }, user.name);
         if (!bundle?.bridge) {
-            throw new Error(`模型返回的七夕可播放剧本无法读取（phase=merge, finish_reason=${firstResponse.finishReason}+${secondResponse.finishReason}+${thirdResponse.finishReason}, output_chars=${firstResponse.content.length}+${secondResponse.content.length}+${thirdResponse.content.length}, schema=${parseFailureReason}）`);
+            throw new Error('七夕剧本的内容格式有误。请重新生成此部分。', { cause: `phase=merge, finish_reason=${firstResponse.finishReason}+${secondResponse.finishReason}+${thirdResponse.finishReason}, output_chars=${firstResponse.content.length}+${secondResponse.content.length}+${thirdResponse.content.length}, schema=${parseFailureReason}` });
         }
         options.onPhaseReady?.('third', bundle);
         saveQixiMemoryBundle(char.id, bundle);
-        return { bundle, usedFallback: false };
+        return { bundle };
     } catch (error: any) {
-        console.warn('[Qixi] direct script generation failed:', error?.message || error);
-        throw new Error(error?.message || 'Part 1 生成失败，请手动重新生成。');
+        // 带归因的请求错误拦截器已经记过；这里补记格式错误等，线索在 cause 里
+        if (!readFailureAdvice(error)) logShownInPlace('[七夕] 七处空间生成失败', error);
+        throw error;
     }
 }

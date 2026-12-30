@@ -1,21 +1,21 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { readFileSync } from 'node:fs';
 import { DB, openDB } from './db';
-import { applyFriendFeedMedia, collectFriendFeedMedia, exportActivityTextAsset, isActivityTextAsset } from './activityBackup';
+import { applyFriendFeedMedia, collectFriendFeedMedia, isActivityTextAsset } from './activityBackup';
 import { FRIEND_FEED_KEY, parseFriendFeed, type FriendFeedState } from './friendFeed';
 import { stripBackupImages } from './backupExport';
-import { streamBackupArrayStore } from './backupStoreStreaming';
-import { assembleV2Backup, writeV2Backup } from './backupFormat';
-import { collectBlobRefs, readBlobsIndex, restoreAssetFilesInPlace, restoreBlobsFromZip, writeBlobsToZip } from './backupBlobs';
-import { deleteBlobRef, getBlobForRef, putImageBlob, restoreBlobRef } from './blobRef';
+import { collectBlobRefs, readBlobsIndex, restoreAssetFilesInPlace, restoreBlobsFromZip } from './backupBlobs';
+import { getBlobForRef, putImageBlob, restoreBlobRef } from './blobRef';
 import { assignHalloweenCostume, finishHalloweenDialogue, giveHalloweenCandy } from './vrWorld/kanataHalloween';
+import { assignChristmasCostume, finishChristmasDialogue } from './vrWorld/kanataChristmas';
 import { addCatchToState, createFishingMarketState, readFishingMarketState, rollFishingCatch, saveFishingMarketState } from './vrWorld/fishingMarket';
 import { ensureDinosaurGarden } from './vrWorld/dinosaurGarden';
-import { collectSARLocalBackup, restoreSARLocalBackup } from './vrWorld/sarBackup';
+import { restoreSARLocalBackup } from './vrWorld/sarBackup';
 import { sarCollectionEntries } from './vrWorld/sarCollection';
 import {defaultFriendFeedSettings} from './friendFeedSettings';
 import { removeSharedBlob } from './sharedBlobPool';
+import { assembleV2Backup, exportActivityTextAsset, streamBackupArrayStore, writeV2Backup, writeBlobsToZip } from '../test/fixtures/legacyBackupWriter';
+import { collectSARLocalBackup } from '../test/fixtures/legacySarBackup';
 
 const feed = (image = 'blobref:picture'): FriendFeedState => ({version:1, circles:[], posts:[{
     id:'post', authorId:'user', authorName:'我', text:'新的日常', createdAt:123,
@@ -163,15 +163,26 @@ describe('October release: Settings backup categories', () => {
         expect(await (await getBlobForRef(token))!.text()).toBe('test-photo');
     });
 
-    it.each(['text_only','full'])('%s ZIP retains Halloween candy, costume removal, dialogue receipts, fish hats and the dinosaur garden', async mode => {
+    it.each(['text_only','full'])('%s ZIP retains both holidays, dialogue receipts, costumes, candy, fish hats and the dinosaur garden', async mode => {
         const at=new Date(2026,9,29,12).getTime(),user={id:'user',name:'我',kind:'user' as const};
         let state=assignHalloweenCostume(createFishingMarketState(5),'char','initial',at,()=>0);
         state=assignHalloweenCostume(state,'char','remove',at);
         state=giveHalloweenCandy(state,at,()=>0).state;
         state=finishHalloweenDialogue(finishHalloweenDialogue(state,'aiven','我',false,at),'caian','我',false,at,()=>0);
         state=addCatchToState(state,rollFishingCatch(user,{kind:'clear',label:'晴',detail:'',source:'simulated'},()=>0,at));
-        state=ensureDinosaurGarden(state,user,at);
-        saveFishingMarketState(state);
+        const christmas = new Date(2026, 11, 25, 12).getTime();
+        state = finishChristmasDialogue(state, 'aiven', '我', +new Date(2026, 11, 21));
+        state = finishChristmasDialogue(state, 'caian', '我', +new Date(2026, 11, 24, 12));
+        for (const speciesId of ['pine-puffer', 'stardust-seahorse', 'winterberry', 'frost-jelly', 'aurora-sail']) {
+            const sample = rollFishingCatch(user, { kind: 'snow', label: '降雪', detail: '', source: 'simulated' }, () => 0, christmas);
+            state = addCatchToState(state, { ...sample, speciesId });
+        }
+        state = assignChristmasCostume(state, 'char', 'initial', christmas, () => 0);
+        state = assignChristmasCostume(state, 'char', 'remove', christmas);
+        state = finishChristmasDialogue(finishChristmasDialogue(state, 'caian', '我', christmas), 'aiven', '我', christmas);
+        state = assignChristmasCostume(state, 'sar-npc-caian', 'initial', christmas, () => .99);
+        state=ensureDinosaurGarden(state,user,christmas);
+        await saveFishingMarketState(state);
         const expected=readFishingMarketState();
         const restored=await archive({collaborationBackupMode:mode,sarLocalState:collectSARLocalBackup()});
         localStorage.clear(); restoreSARLocalBackup(restored.sarLocalState as any,{replaceMissing:true});
@@ -179,21 +190,28 @@ describe('October release: Settings backup categories', () => {
         expect(actual).toEqual(expected);
         expect(actual.kanataHalloween).toMatchObject({costumes:{char:null},completed:['aiven','caian'],candies:{'pumpkin-caramel':2}});
         expect(actual.inventory.some(c=>c.halloweenHat)).toBe(true);
+        expect(actual.inventory.filter(c=>c.christmasHat)).toHaveLength(5);
         expect(Object.values(actual.dinosaurGarden!.toys).some(t=>t.speciesId==='halloween-dinosaur'&&t.paint.body==='#42364f')).toBe(true);
         expect(sarCollectionEntries(actual,'user')).toEqual(sarCollectionEntries(expected,'user'));
         expect(finishHalloweenDialogue(actual,'aiven','我',false,at)).toBe(actual);
+        expect(actual.kanataChristmas).toMatchObject({
+            prelude: ['aiven'], eve: ['caian'], completed: ['caian', 'aiven'], costumes: { char: null, 'sar-npc-caian': 'santa-tree' },
+            collectedCostumes: ['santa-hat', 'santa-tree'],
+        });
+        expect(assignChristmasCostume(actual, 'char', 'initial', christmas)).toBe(actual);
+        expect(actual.inventory.map(item => item.speciesId)).toEqual(expect.arrayContaining(['pine-puffer', 'stardust-seahorse', 'winterberry', 'frost-jelly', 'aurora-sail']));
+        expect(Object.values(actual.dinosaurGarden!.toys).filter(t => t.speciesId === 'christmas-dinosaur')).toHaveLength(1);
+        expect(finishChristmasDialogue(actual, 'aiven', '我', christmas)).toBe(actual);
         restoreSARLocalBackup(undefined,{replaceMissing:false}); expect(readFishingMarketState()).toEqual(actual);
     });
 
-    it('Settings export uses the tested category filters and feed image split', () => {
-        const source=readFileSync('context/OSContext.tsx','utf8');
-        expect(source).toContain("friendFeed: mode === 'text_only' ? stripBackupImages(await readFriendFeed())");
-        expect(source).toContain("friendFeedMedia: mode === 'media_only' ? collectFriendFeedMedia(await readFriendFeed())");
-        expect(source).toContain("if (mode === 'text_only') return exportActivityTextAsset(item)");
-        expect(source).toContain("mode === 'media_only' && typeof id === 'string' && isActivityTextAsset(id)");
+    it('fonts are media, feed settings are text', () => {
         // 字体库是媒体：媒体包要带，纯文字包不带（见 docs/font-library.md）
         expect(isActivityTextAsset('font_library_sample')).toBe(false);
-        expect(exportActivityTextAsset({ id: 'font_library_sample', data: '{}' })).toBeUndefined();
         expect(isActivityTextAsset('friend_feed_api')).toBe(true);
+        // 年度报告历史是文字：进纯文字备份，导入媒体包时不覆盖本机这份
+        expect(isActivityTextAsset('year_review_history_v1')).toBe(true);
+        const history = JSON.stringify([{ id: 'yr_1', year: 2026, charId: 'c1', charName: '小明', createdAt: 1, numbers: {}, ai: { letter: '写给你' } }]);
+        expect(exportActivityTextAsset({ id: 'year_review_history_v1', data: history })).toEqual({ id: 'year_review_history_v1', data: history });
     });
 });

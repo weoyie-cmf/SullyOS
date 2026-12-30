@@ -18,10 +18,11 @@ import { DB } from './db';
 import { getProxyWorkerUrl } from './proxyWorker';
 import { formatUnknownError } from './errorSelfCheck';
 import { summarizeHtmlErrorBody } from './networkFailureDiagnosis';
-import { createOutputLimitError, isEmptyCompletionAtOutputLimit } from './outputLimit';
+import { extractContent } from './safeApi';
+import { requestCompletion } from './chatCompletion';
 
 // ── Endpoint config ──
-// Same Cloudflare Worker that hosts /netease, /xhs, /webdav etc. — address comes
+// Same Cloudflare Worker that hosts /netease, /webdav etc. — address comes
 // from the central config (utils/proxyWorker.ts); users can point it at their own
 // self-hosted worker via 「设置 → 网络代理 (Worker)」.
 const workerBase = (): string => getProxyWorkerUrl();
@@ -75,16 +76,14 @@ export interface VoicePreset {
   label: string;
   emoji: string;
   tags: string;
-  /** When set, this preset is auto-picked from a CharacterProfile.gender. */
-  autoFromGender?: 'male' | 'female';
 }
 
 export const VOICE_PRESETS: VoicePreset[] = [
   { id: 'auto',         label: '随风格', emoji: '🎲', tags: '' },
-  { id: 'female-sweet', label: '甜美女声', emoji: '🎀', tags: 'female vocal, sweet, clear, bright', autoFromGender: 'female' },
+  { id: 'female-sweet', label: '甜美女声', emoji: '🎀', tags: 'female vocal, sweet, clear, bright' },
   { id: 'female-soft',  label: '气声女声', emoji: '🌸', tags: 'female vocal, breathy, soft, whisper' },
   { id: 'female-rock',  label: '摇滚女声', emoji: '🔥', tags: 'female vocal, powerful, rock, energetic' },
-  { id: 'male-deep',    label: '磁性男声', emoji: '🎙️', tags: 'male vocal, deep, mellow, husky', autoFromGender: 'male' },
+  { id: 'male-deep',    label: '磁性男声', emoji: '🎙️', tags: 'male vocal, deep, mellow, husky' },
   { id: 'male-high',    label: '高亢男声', emoji: '⚡', tags: 'male vocal, high pitch, clear, bright' },
   { id: 'male-soft',    label: '气声男声', emoji: '🌊', tags: 'male vocal, breathy, soft, intimate' },
   { id: 'child',        label: '童声',     emoji: '🍬', tags: 'child vocal, innocent, light' },
@@ -93,14 +92,6 @@ export const VOICE_PRESETS: VoicePreset[] = [
 
 export const getVoicePreset = (id: string | undefined | null): VoicePreset =>
   VOICE_PRESETS.find(p => p.id === id) || VOICE_PRESETS[0];
-
-/** Pick a sensible default voice from a character's gender. Falls back to 'auto'. */
-export const inferVoicePresetFromGender = (gender: string | undefined): string => {
-  const g = (gender || '').toLowerCase();
-  if (g === 'female' || g === 'f' || g === '女' || g.includes('female')) return 'female-sweet';
-  if (g === 'male' || g === 'm' || g === '男' || g.includes('male')) return 'male-deep';
-  return 'auto';
-};
 
 interface CacheEntry {
   blob: Blob;
@@ -306,40 +297,24 @@ ${trimmed || '(用户没填，请完全凭角色档案的怪癖和气质来决�
 ${trimmed ? '⚠️ 再次提醒: 用户 hint 里写明的具体音乐元素 (vocal 性别 / 风格 / 乐器 / BPM) 必须原样保留。' : ''}
 最终回复仅是那一行标签串本身 (不要前后缀 / 不要解释)。**即使 hint 模糊或为空, 也必须给出一段 8-15 个标签的完整字符串, 绝不能空回。**`;
 
-  const res = await fetch(`${apiConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiConfig.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: apiConfig.model,
-      messages: [
-        { role: 'system', content: sysPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      // High temp for distinctive choices, but not so high it hallucinates
-      temperature: 0.95,
-      // Generous budget — modern models burn tokens on thinking.
-      // Output is one short line; we trust the prompt to keep the model concise.
-      max_tokens: 8000,
-    }),
-    signal,
-    __sullyMeta: {
-      appId: 'songwriting',
-      appName: '写歌',
-      ...(collaborator ? { charId: collaborator.id, charName: collaborator.name } : {}),
-      purpose: '编曲风格标签生成',
-    },
-  } as RequestInit);
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`LLM 调用失败 (HTTP ${res.status}): ${text.slice(0, 150)}`);
-  }
-  const data = await res.json();
-  if (isEmptyCompletionAtOutputLimit(data)) throw createOutputLimitError({ maxTokens: 8000, fixed: true });
-  const raw: string = data?.choices?.[0]?.message?.content || '';
-  if (!raw) throw new Error('LLM 没返回内容');
+  const data = await requestCompletion(apiConfig, {
+    messages: [
+      { role: 'system', content: sysPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    // High temp for distinctive choices, but not so high it hallucinates
+    temperature: 0.95,
+    // Generous budget — modern models burn tokens on thinking.
+    // Output is one short line; we trust the prompt to keep the model concise.
+    max_tokens: 8000,
+  }, {
+    appId: 'songwriting',
+    appName: '写歌',
+    ...(collaborator ? { charId: collaborator.id, charName: collaborator.name } : {}),
+    purpose: '编曲风格标签生成',
+  }, signal);
+  const raw = extractContent(data);
+  if (!raw) throw new Error('模型未返回内容。请重试，或更换模型。');
 
   // 清理：剥掉常见的引号/markdown/解释前缀
   return raw
@@ -378,11 +353,6 @@ export function buildAceStepLyrics(lines: SongLine[]): string {
 export interface AceStepInput {
   tags: string;
   lyrics: string;
-  duration?: number; // seconds; -1 = auto
-  scheduler?: string;
-  guidance_scale?: number;
-  infer_step?: number;
-  seed?: number;
 }
 
 export interface SynthesizeOptions {
@@ -391,6 +361,8 @@ export interface SynthesizeOptions {
   onStatus?: (status: string, progress?: number) => void;
   /** When true, skip the cache lookup and always make a fresh API call. */
   forceRegenerate?: boolean;
+  /** 写歌页由调用方在同一事务里保存录音和歌曲引用。 */
+  deferSave?: boolean;
 }
 
 export interface SynthesizeResult {
@@ -499,7 +471,7 @@ async function resolveModelVersion(authHeader: string, signal?: AbortSignal): Pr
   }
   const version: string | undefined = data?.latest_version?.id;
   if (!version) {
-    throw new Error('Replicate 没返回模型版本信息');
+    throw new Error('Replicate 未返回模型版本信息');
   }
   try {
     localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify({ version, fetchedAt: Date.now() }));
@@ -519,7 +491,7 @@ export async function synthesizeSong(
 ): Promise<SynthesizeResult> {
   const { signal, onStatus } = options;
   const apiKey = (apiConfig.aceStepApiKey || '').trim();
-  if (!apiKey) throw new Error('请先在「设置」里填 Replicate API Token (r8_xxx)');
+  if (!apiKey) throw new Error('请先在「设置」中填写 Replicate API Token (r8_xxx)');
   if (!input.tags && !input.lyrics) {
     throw new Error('歌词和风格至少需要一个');
   }
@@ -554,11 +526,6 @@ export async function synthesizeSong(
     input: {
       tags: input.tags,
       lyrics: input.lyrics,
-      ...(typeof input.duration === 'number' ? { duration: input.duration } : {}),
-      ...(input.scheduler ? { scheduler: input.scheduler } : {}),
-      ...(typeof input.guidance_scale === 'number' ? { guidance_scale: input.guidance_scale } : {}),
-      ...(typeof input.infer_step === 'number' ? { infer_step: input.infer_step } : {}),
-      ...(typeof input.seed === 'number' ? { seed: input.seed } : {}),
     },
   };
 
@@ -576,14 +543,14 @@ export async function synthesizeSong(
   try {
     startData = startText ? JSON.parse(startText) : {};
   } catch {
-    throw new Error(`Replicate 起任务返回非 JSON (HTTP ${startRes.status}): ${formatReplicateRawError(startText)}`);
+    throw new Error(`Replicate 创建任务时返回格式有误 (HTTP ${startRes.status}): ${formatReplicateRawError(startText)}`);
   }
   if (!startRes.ok) {
     const detail = formatUnknownError(startData, '') || JSON.stringify(startData).slice(0, 200);
-    throw new Error(`Replicate 起任务失败 (HTTP ${startRes.status}): ${detail}`);
+    throw new Error(`Replicate 创建任务失败 (HTTP ${startRes.status}): ${detail}`);
   }
   const predictionId: string | undefined = startData?.id;
-  if (!predictionId) throw new Error('Replicate 没返回 prediction id');
+  if (!predictionId) throw new Error('Replicate 未返回任务 ID');
 
   // ── 2. Poll until succeeded / failed / canceled ──
   const deadline = Date.now() + POLL_TIMEOUT_MS;
@@ -632,7 +599,7 @@ export async function synthesizeSong(
     if (status === 'succeeded') {
       outputUrl = extractOutputUrl(pollData?.output);
       if (!outputUrl) {
-        throw new Error('Replicate 任务成功但没找到音频 URL');
+        throw new Error('Replicate 任务已完成，但未找到音频地址');
       }
       break;
     }
@@ -669,7 +636,8 @@ export async function synthesizeSong(
   if (!blob.size) throw new Error('下载音频为空文件');
 
   // ── 4. Cache & return ──
-  saveCachedSong(cacheKey, blob, mimeType).catch(() => { /* ignore */ });
+  checkAbort(signal);
+  if (!options.deferSave) await saveCachedSong(cacheKey, blob, mimeType);
   onStatus?.('done', 1);
 
   return {

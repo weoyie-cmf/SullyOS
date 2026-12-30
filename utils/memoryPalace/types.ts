@@ -48,6 +48,28 @@ export const ROOM_LABELS: Record<MemoryRoom, string> = {
     windowsill:  '窗台',
 };
 
+/** 房间颜色：图标、边框、标签底色 */
+export const ROOM_COLORS: Record<MemoryRoom, string> = {
+    living_room: '#22c55e',
+    bedroom:     '#ec4899',
+    study:       '#3b82f6',
+    user_room:   '#f59e0b',
+    self_room:   '#8b5cf6',
+    attic:       '#6b7280',
+    windowsill:  '#f97316',
+};
+
+/** 标签里的小字：各房间颜色的同色系深色，压在以房间颜色淡染的标签底上不低于 4.5:1 */
+export const ROOM_TEXT_COLORS: Record<MemoryRoom, string> = {
+    living_room: '#166534',
+    bedroom:     '#b3175a',
+    study:       '#1d4ed8',
+    user_room:   '#92400e',
+    self_room:   '#6d28d9',
+    attic:       '#4b5563',
+    windowsill:  '#9a3412',
+};
+
 /**
  * 获取房间的动态显示标签。
  * user_room 在有用户名时显示为"【用户名】的房间"，其余房间返回静态标签。
@@ -75,6 +97,8 @@ export interface MemoryDateRange {
 }
 
 export interface MemoryNode {
+    /** An explicitly published creation note, never a link used for retrieval or sync. */
+    storyOrigin?: { theaterId: string; title: string; branch: string; archiveId: string; kind: 'summary' | 'vector' };
     /** 可选补注的固定说话日期，不是 createdAt 事件日。原文始终不含系统补注。 */
     relativeTimeAnchor?: { dateKey: string; source: 'message'; messageId?: number };
     id: string;
@@ -92,6 +116,12 @@ export interface MemoryNode {
     arousal?: number;
     embedded: boolean;          // 是否已向量化
     createdAt: number;          // timestamp ms
+    /**
+     * 写进库的时刻，由写库的公共入口记（db.ts 的 putMemoryNode），各处不用自己给。createdAt 是事情发生的日期，常常早于
+     * 上一次消化；「上次消化以来新增的」要按这个算（memoryDate.ts 的 isMemoryAddedAfter）。早先的记忆和成批导入的旧记忆
+     * 没有它，按 createdAt。
+     */
+    addedAt?: number;
     lastAccessedAt: number;     // timestamp ms
     accessCount: number;
     pinnedUntil?: number | null; // 便利贴置顶截止时间（timestamp ms），null/undefined = 不置顶
@@ -137,7 +167,7 @@ export interface MemoryNode {
     summaryDateRange?: MemoryDateRange | null;
 
     // ─── 群聊记忆来源（独立管线，私聊代码不感知这两个字段） ─────────────
-    /** 这条记忆来自哪个群（groupPipeline 提取时打上）；undefined = 来自私聊 */
+    /** 这条记忆来自哪个群（旧版群记忆管线写的）；undefined = 来自私聊 */
     groupId?: string;
     /** 群名快照（用于群被删除后仍能在 UI 里识别这条记忆来自哪个群） */
     groupName?: string;
@@ -145,8 +175,6 @@ export interface MemoryNode {
     // ─── 已弃用字段（保留以兼容历史数据读取，新代码不应写入） ───
     /** @deprecated 旧话题盒 ID，已由 eventBoxId 替代 */
     boxId?: string;
-    /** @deprecated 旧话题摘要，已废弃 */
-    boxTopic?: string;
 }
 
 // ─── 向量存储 ─────────────────────────────────────────
@@ -232,27 +260,6 @@ export const EVENT_BOX_SEAL_THRESHOLD = 12;
 export const EVENT_BOX_SUMMARY_TARGET_MIN_CHARS = 400;
 export const EVENT_BOX_SUMMARY_TARGET_MAX_CHARS = 700;
 export const EVENT_BOX_SUMMARY_HARD_MAX_CHARS = 900;
-
-// ─── 旧话题盒（已废弃，代码路径已摘除，类型保留以兼容残留数据读取） ──
-
-/** @deprecated */
-export type BoxStatus = 'open' | 'sealed';
-
-/** @deprecated 旧 TopicLoom 话题盒，已由 EventBox 替代 */
-export interface TopicBox {
-    id: string;
-    charId: string;
-    messageIds: number[];
-    status: BoxStatus;
-    topic: string;
-    events: string[];
-    keywords: string[];
-    createdAt: number;
-    sealedAt: number | null;
-}
-
-/** @deprecated */
-export type TopicContinuity = 'continuous' | 'partial_shift' | 'discontinuous';
 
 // ─── 房间门牌（Room Plate — 情景→语义的固化终点） ──────
 
@@ -367,19 +374,6 @@ export interface Anticipation {
     resolvedAt: number | null;  // fulfilled / disappointed 的时间
 }
 
-// ─── 处理批次日志 ─────────────────────────────────────
-
-export interface MemoryBatch {
-    id: string;
-    charId: string;
-    boxId: string;
-    status: 'pending' | 'processing' | 'done' | 'error';
-    nodesCreated: number;
-    error: string | null;
-    createdAt: number;
-    completedAt: number | null;
-}
-
 // ─── 人格风格（影响扩散激活权重） ─────────────────────
 
 export type PersonalityStyle = 'emotional' | 'narrative' | 'imagery' | 'analytical';
@@ -395,6 +389,8 @@ export const PERSONALITY_WEIGHTS: Record<PersonalityStyle, Record<LinkType, numb
 // ─── Embedding 配置（独立于聊天 API） ─────────────────
 
 export interface EmbeddingConfig {
+    /** 本次运行的停止信号，不随配置保存 */
+    signal?: AbortSignal;
     baseUrl: string;            // OpenAI 兼容端点，如 https://api.siliconflow.cn/v1
     apiKey: string;
     model: string;              // 默认 text-embedding-3-small
@@ -408,6 +404,14 @@ export interface RemoteVectorConfig {
     supabaseUrl: string;        // e.g. https://xxxxx.supabase.co
     supabaseAnonKey: string;    // anon / public key
     initialized: boolean;       // 是否已建表
+}
+
+// ─── 模型请求 ─────────────────────────────────────────
+
+/** 一次后台整理要发的模型请求（除模型名和 stream 外的全部内容）。本机直接发，交给云端代跑时原样交出去。 */
+export interface MemoryLlmRequest {
+    messages: { role: 'system' | 'user'; content: string }[];
+    params: { temperature: number; max_tokens: number };
 }
 
 // ─── 检索结果 ─────────────────────────────────────────

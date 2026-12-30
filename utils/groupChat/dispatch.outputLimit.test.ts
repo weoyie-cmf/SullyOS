@@ -40,6 +40,17 @@ describe('群聊：回复被截断的标记', () => {
         expect(update.mock.calls.map(([id]) => id)).toEqual([2]);
     });
 
+    it('标记写不进去不打断这一轮，只记警告', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(DB, 'saveMessage').mockImplementation(async () => 1 as any);
+        vi.spyOn(DB, 'updateMessageMetadata').mockRejectedValue(new Error('磁盘已满'));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const pending = dispatchMemberActions([{ charId: 'a', content: '说到一半' }], { ...ctx, outputLimitTruncated: true });
+        await vi.runAllTimersAsync();
+        await expect(pending).resolves.toBeUndefined();
+        expect(warn).toHaveBeenCalledWith('[GroupChat] 「被截断」标记写入失败', expect.objectContaining({ error: expect.any(Error) }));
+    });
+
     it('没被截断的不标', async () => {
         const update = await run([{ charId: 'a', content: '完整的一句' }], {});
         expect(update).not.toHaveBeenCalled();
@@ -51,8 +62,8 @@ describe('群聊：回复被截断的标记', () => {
         // 轮询模式草稿和点名被截断的成员记下来，播放时标在 TA 最后一条上（timelineToActions）
         expect(src).toContain('if (truncated) truncatedIds.add(member.id);');
         expect(src).toContain('outputLimitTruncated: !!action.truncated');
-        expect(src).toContain("isTruncatedCompletionAtOutputLimit(data) ? outputLimitIncompleteMessage() : 'AI 输出格式无法解析，请重试'");
-        expect(src).toContain("isTruncatedCompletionAtOutputLimit(data) ? outputLimitIncompleteMessage(true) : '总结格式无法解析'");
+        expect(src).toContain("isTruncatedCompletionAtOutputLimit(data) ? outputLimitIncompleteMessage() : '模型返回的内容格式有误。请重新生成。'");
+        expect(src).toContain("isTruncatedCompletionAtOutputLimit(data) ? outputLimitIncompleteMessage() : '模型返回的内容格式有误。请重新整理。'");
         expect(src).toContain('temperature: 0.3, max_tokens: MIN_FIXED_OUTPUT_TOKENS');
         // 群消息经 MessageItem 画（docs/group-chat.md），小字和私聊同一处
         expect(src).toContain('<MessageItem');

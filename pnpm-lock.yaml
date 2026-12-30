@@ -56,9 +56,6 @@ importers:
       '@netlify/blobs':
         specifier: ^10.7.4
         version: 10.7.7
-      '@netlify/functions':
-        specifier: ^5.1.5
-        version: 5.3.0
       '@phosphor-icons/react':
         specifier: ^2.1.10
         version: 2.1.10(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -69,8 +66,8 @@ importers:
         specifier: 3.5.3
         version: 3.5.3(three@0.185.1)
       '@rei-standard/amsg-client':
-        specifier: 2.11.0
-        version: 2.11.0
+        specifier: 2.13.0
+        version: 2.13.0
       '@rei-standard/amsg-instant':
         specifier: 0.12.0
         version: 0.12.0
@@ -86,15 +83,24 @@ importers:
       '@zip.js/zip.js':
         specifier: ^2.8.43
         version: 2.8.43
+      acorn:
+        specifier: ^8.19.2
+        version: 8.19.2
       ag-psd:
         specifier: ^31.0.2
         version: 31.0.2
       animal-island-ui:
         specifier: 2.1.0
         version: 2.1.0(classnames@2.5.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      canvas-roundrect-polyfill:
+        specifier: 0.0.1
+        version: 0.0.1
       classnames:
         specifier: ^2.5.1
         version: 2.5.1
+      core-js:
+        specifier: 3.52.0
+        version: 3.52.0
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
@@ -151,8 +157,8 @@ importers:
         specifier: ^6.0.0
         version: 6.2.1
       '@rei-standard/amsg-server':
-        specifier: 4.0.0
-        version: 4.0.0(@neondatabase/serverless@1.1.0)(pg@8.22.0)
+        specifier: 4.1.1
+        version: 4.1.1(@neondatabase/serverless@1.1.0)(pg@8.22.0)
       '@remote-dom/core':
         specifier: 1.12.1
         version: 1.12.1
@@ -650,10 +656,6 @@ packages:
     resolution: {integrity: sha512-ICAsnvbJW9Dv9PGfmJGdjMBsX6uXdJxrA76QE3l3rnGKL5ZcyaA2cJZXacdEmE2ZmtkiVhEJogM15a9nK/ZxDw==}
     engines: {node: ^18.14.0 || >=20}
 
-  '@netlify/functions@5.3.0':
-    resolution: {integrity: sha512-FP+xCoZMkMOUsKa4UdG/oiK/2md1/TxuXvqqieaMVMgDbFFMaHI8h0oHCViUY73kPbKV6HyzayaSXGYXKpBSoQ==}
-    engines: {node: '>=18.0.0'}
-
   '@netlify/otel@6.0.5':
     resolution: {integrity: sha512-FUnQsG+xp5gljmHZgrBgGLYKmKYQlGvrao6gtKenJSPCYTMzsYB9PbFfjIoEvwS+o8DxuWDrHlRDDGU3o9ObhQ==}
     engines: {node: ^18.14.0 || >=20.6.1}
@@ -664,10 +666,6 @@ packages:
 
   '@netlify/runtime-utils@2.3.0':
     resolution: {integrity: sha512-cW8weDvsKV7zfia2m5EcBy6KILGoPD+eYZ3qWNGnIo05DGF28goPES0xKSDkNYgAF/2rRSIhie2qcBhbGVgSRg==}
-    engines: {node: ^18.14.0 || >=20}
-
-  '@netlify/types@2.8.0':
-    resolution: {integrity: sha512-8/g0Pt6y6wXj5Ia5eeYLiXhRfWeqZXGXpGFeCiiQdUOem+FPtXdA4+YdGxqzWc7D0AvptKSO01KGeeVWHSu8Kg==}
     engines: {node: ^18.14.0 || >=20}
 
   '@nodelib/fs.scandir@2.1.5':
@@ -815,16 +813,16 @@ packages:
   '@pixiv/types-vrmc-vrm-1.0@3.5.3':
     resolution: {integrity: sha512-3HsBZWKXU/CnY2J6uAVuYmM0NPt/e5jroQZH85WYK0EzYmebqTmWKF/fllguNliJQAovdhn8sIA8NbHZoQvbUA==}
 
-  '@rei-standard/amsg-client@2.11.0':
-    resolution: {integrity: sha512-OFi+L9gDxuvesWpFB6BZHZfo1ZUgCalzYogvDJ9e3nd56Ml939cou9I4CKDiM5cz6/85Yis7v0ABxnYXr8kCoQ==}
+  '@rei-standard/amsg-client@2.13.0':
+    resolution: {integrity: sha512-f1MV8CBFQAVDWKbdEUrDrS9u/xJgd1ZQPeuL+zh4V6uZV+iB0RCbfsSSJkVOX0QwLmjWs4BKS3O7hTybYhzgdg==}
     engines: {node: '>=20.3.0'}
 
   '@rei-standard/amsg-instant@0.12.0':
     resolution: {integrity: sha512-mp2uZSE7Tcp9iIrZQa0YtJUgu0G2sBB0CxbwEa1JsHZ9H5FYf2mQc/F3eSEqA3kECDzquH5zaBP1PMcXd1TzVQ==}
     engines: {node: '>=20.3.0'}
 
-  '@rei-standard/amsg-server@4.0.0':
-    resolution: {integrity: sha512-Tgz2mf4stKUl9chanTgPXW7gOT1h+Fc57g63LT2MeGRsWpjsvLIu7mYaWymI8tPifZa86zdxr7Wrpdwxakq5Ww==}
+  '@rei-standard/amsg-server@4.1.1':
+    resolution: {integrity: sha512-tCTLTo/4PR6fixOwcc+kIbfjrLuTj1AMxHLbv8HZx5UotPWJ6MJUvnZxBL1kbvHn+N5jJPcyld/Nf15BdijU0w==}
     engines: {node: '>=20.3.0'}
     peerDependencies:
       '@neondatabase/serverless': '>=0.9.0'
@@ -1147,6 +1145,11 @@ packages:
   abbrev@1.1.1:
     resolution: {integrity: sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==}
 
+  acorn@8.19.2:
+    resolution: {integrity: sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA==}
+    engines: {node: '>=0.4.0'}
+    hasBin: true
+
   ag-psd@31.0.2:
     resolution: {integrity: sha512-5s5PvqbomPIIJ9YjL6robz55rT4RYPiQkww4brisyZEb5jzlHB1EKh47IJg7gIFj0RUrD0cMgdntM907qaZjXA==}
 
@@ -1286,6 +1289,9 @@ packages:
   caniuse-lite@1.0.30001793:
     resolution: {integrity: sha512-iwSsYWaCOoh26cV8NwNRViHlrfUvYsHDfRVcbtmw0Kg6PJIZZXwMkj1442FYLBGkeUf1juAsU3DTfxW579mrPA==}
 
+  canvas-roundrect-polyfill@0.0.1:
+    resolution: {integrity: sha512-yWq+R3U3jE+coOeEb3a3GgE2j/0MMiDKM/QpLb6h9ihf5fGY9UXtvK9o4vNqjWXoZz7/3EaSVU3IX53TvFFUOw==}
+
   canvas@2.11.2:
     resolution: {integrity: sha512-ItanGBMrmRV7Py2Z+Xhs7cT+FNt5K0vPL4p9EZ/UX/Mu7hFbkxSjKF2KVtPwX7UYWp7dRKnrTvReflgrItJbdw==}
     engines: {node: '>=6'}
@@ -1350,6 +1356,9 @@ packages:
 
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
+
+  core-js@3.52.0:
+    resolution: {integrity: sha512-mlIMGqd1XxzbdIJzEYnhj5V/z4ciyZ4V4xsw13z2ZINqviuET66XPGcqsUIWd4pcu7DIc9Ar/p9iwZV6PNDviA==}
 
   core-util-is@1.0.3:
     resolution: {integrity: sha512-ZQBvi1DcpJ4GDqanjucZ2Hj3wEO5pZDS89BWbkcrvdxksJorwUDDZamX9ldFkp9aw2lmBDLgkObEA4DWNJ9FYQ==}
@@ -3117,10 +3126,6 @@ snapshots:
       parse-gitignore: 2.0.0
       semver: 7.8.0
 
-  '@netlify/functions@5.3.0':
-    dependencies:
-      '@netlify/types': 2.8.0
-
   '@netlify/otel@6.0.5':
     dependencies:
       '@opentelemetry/api': 1.9.1
@@ -3142,8 +3147,6 @@ snapshots:
       - supports-color
 
   '@netlify/runtime-utils@2.3.0': {}
-
-  '@netlify/types@2.8.0': {}
 
   '@nodelib/fs.scandir@2.1.5':
     dependencies:
@@ -3286,7 +3289,7 @@ snapshots:
 
   '@pixiv/types-vrmc-vrm-1.0@3.5.3': {}
 
-  '@rei-standard/amsg-client@2.11.0':
+  '@rei-standard/amsg-client@2.13.0':
     dependencies:
       '@rei-standard/amsg-shared': 0.5.0
 
@@ -3294,7 +3297,7 @@ snapshots:
     dependencies:
       '@rei-standard/amsg-shared': 0.5.0
 
-  '@rei-standard/amsg-server@4.0.0(@neondatabase/serverless@1.1.0)(pg@8.22.0)':
+  '@rei-standard/amsg-server@4.1.1(@neondatabase/serverless@1.1.0)(pg@8.22.0)':
     dependencies:
       '@netlify/blobs': 10.7.13
       '@rei-standard/amsg-shared': 0.5.0
@@ -3570,6 +3573,8 @@ snapshots:
   abbrev@1.1.1:
     optional: true
 
+  acorn@8.19.2: {}
+
   ag-psd@31.0.2:
     dependencies:
       base64-js: 1.5.1
@@ -3693,6 +3698,8 @@ snapshots:
 
   caniuse-lite@1.0.30001793: {}
 
+  canvas-roundrect-polyfill@0.0.1: {}
+
   canvas@2.11.2:
     dependencies:
       '@mapbox/node-pre-gyp': 1.0.11
@@ -3763,6 +3770,8 @@ snapshots:
     optional: true
 
   convert-source-map@2.0.0: {}
+
+  core-js@3.52.0: {}
 
   core-util-is@1.0.3: {}
 

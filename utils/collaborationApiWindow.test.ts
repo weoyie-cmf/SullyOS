@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { settleTurns } from './testSettle';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import CollaborationWindow from '../features/collaboration/CollaborationWindow';
 import { CollaborationStore } from '../features/collaboration/store';
 import { DEFAULT_COLLABORATION_SETTINGS } from '../features/collaboration/types';
 import { collaborationProfileFromApi } from '../features/collaboration/api';
+import { computeSlotPresetFp } from './apiSlots';
 import { safeFetchJson } from './safeApi';
 
 vi.mock('../features/collaboration/CollaborationBeautyLibrary', () => ({ default: () => null }));
@@ -41,19 +43,19 @@ beforeEach(async () => {
     props = {
         open: true, character, user: { name: '测试用户', avatar: '' }, theme: { user: {}, ai: {} },
         chatApi: claude, apiPresets: [], availableModels: ['claude-model', 'gemini-model'],
-        characters: [character], groups: [], emojis: [], emojiCategories: [], recentChatMessages: [],
+        characters: [character], groups: [], emojis: [], emojiCategories: [],
         chatCollaborationEnabled: false, onClose: vi.fn(), onSendToChat: vi.fn(), onInstallArtifact: vi.fn(),
         onArchiveToMemory: vi.fn(), onToggleChatCollaboration: vi.fn(), notify: vi.fn(),
     };
     await CollaborationStore.saveSettings({
         ...DEFAULT_COLLABORATION_SETTINGS,
-        immersive: collaborationProfileFromApi(claude, 'chat', '当前 ChatApp'),
-        focused: collaborationProfileFromApi(claude, 'chat', '当前 ChatApp'),
+        immersive: collaborationProfileFromApi(claude, '当前 ChatApp'),
+        focused: collaborationProfileFromApi(claude, '当前 ChatApp'),
     });
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
-const settle = () => new Promise(resolve => setTimeout(resolve, 30));
+const settle = () => settleTurns(30);
 async function render() {
     await act(async () => { root.render(createElement(CollaborationWindow, props)); });
     await act(async () => { await settle(); });
@@ -125,7 +127,7 @@ it('中度窗口下一轮按新模式发送心象提示词', async () => {
 it.each(['chat', 'preset'] as const)('保持窗口挂载时更新 %s 连接，下一轮发送新地址、Key 和模型', async source => {
     if (source === 'preset') {
         await CollaborationStore.saveSettings({ ...DEFAULT_COLLABORATION_SETTINGS,
-            focused: collaborationProfileFromApi(claude, 'preset', '工作连接', 'preset-1') });
+            focused: { ...claude, source: 'preset', sourceName: '工作连接', sourceId: 'preset-1', presetId: 'preset-1', presetFp: computeSlotPresetFp(claude) } });
         props.apiPresets = [{ id: 'preset-1', name: '工作连接', config: claude }];
     }
     await chooseFocused();

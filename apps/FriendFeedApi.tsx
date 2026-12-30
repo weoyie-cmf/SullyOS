@@ -3,7 +3,7 @@ import type { DialogueApiConfig } from '../types';
 import ApiSlotEditor from '../components/settings/ApiSlotEditor';
 import { readFriendFeedApi, saveFriendFeedApi } from '../utils/friendFeedApi';
 
-export default function FriendFeedApi(_props: { onSaved?: () => void; onBack?: () => void }) {
+export default function FriendFeedApi() {
   const [savedSlot, setSavedSlot] = useState<DialogueApiConfig | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -36,7 +36,7 @@ export default function FriendFeedApi(_props: { onSaved?: () => void; onBack?: (
   return (
     <div className="friend-feed-form ff-settings-page pb-8" aria-label="哔哔 API 配置">
       <header className="ff-settings-intro">
-        <h2>哔哔用哪个 API？</h2>
+        <h2>哔哔使用的 API</h2>
         <p>用于首页刷新、刷新评论区和用户评论后的即时接话。</p>
       </header>
       {loaded && (
@@ -61,7 +61,7 @@ export default function FriendFeedApi(_props: { onSaved?: () => void; onBack?: (
         </div>
       )}
       <p className="friend-feed-settings-hint">
-        主回复里顺带互动仍用本次主 API；20% 自主浏览仍搭情绪副 API 的便车。在自发图帖下接话、刷新评论区以及分享配图，均沿用聊天的识图配置。
+        主回复中附带的互动仍使用本次主 API；概率为 20% 的自主浏览随情绪副 API 的请求一并完成。在自发图帖下接话、刷新评论区以及分享配图，均沿用聊天的识图配置。
       </p>
       {error && (
         <p role="alert" className="friend-feed-error">

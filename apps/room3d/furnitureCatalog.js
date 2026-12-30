@@ -16,9 +16,10 @@ const groups={
  decor:'suite_dressing_mirror suite_floor_mirror suite_window_spa suite_window_study suite_window_kitchen suite_window_living suite_window_bedroom suite_art_moon suite_art_botanical suite_art_abstract suite_wall_shelf suite_books_plant porthole open_book left_gallery back_gallery daisy_books wooden_window gaming_notepad gaming_phone_stand bedroom_brushes bedroom_perfume bedroom_brush_cup bedroom_rabbit bedroom_jelly bedroom_turtle bedroom_stationery bedroom_pillow_plush bedroom_alarm bedroom_mirror bedroom_scent',
  plants:'suite_plant_large suite_plant_small corner_plant wall_plant plant small_plant trailing_plant monstera daisy_vase dining_vase',
  textiles:'kitchen_ref_runner kitchen_ref_mat suite_rug_grid suite_rug_border rug bath_mat bath_folded_towels',
- pets:'pet_toy_ball pet_rest_mat show_cat_tree pet_bowls pet_bird pet_snake pet_slime pet_cat pet_dog pet_turtle pet_shark pet_hamster pet_jellyfish',outdoor:'',special:'show_spa_pool aquarium',
+ pets:'pet_toy_ball pet_rest_mat show_cat_tree pet_bowls pet_bird pet_snake pet_slime pet_cat pet_dog pet_turtle pet_shark pet_hamster pet_jellyfish pet_rabbit pet_mouse pet_fawn pet_dino pet_goldfish pet_star_slime',outdoor:'',special:'show_spa_pool aquarium',
 };
 export const USE_BY_ID=Object.fromEntries(Object.entries(groups).flatMap(([category,ids])=>ids.split(' ').filter(Boolean).map(id=>[id,category])));
+for(const [category,ids]of Object.entries({seating:'sofa table armchair',storage:'bookcase',decor:'fireplace wreath gifts tree window',textiles:'rug'}))for(const id of ids.split(' '))USE_BY_ID['christmas_'+id]=category;
 for(const [category,ids]of Object.entries({seating:'bat_sofa coffin_coffee_table pumpkin_armchair',storage:'potion_bookcase',lighting:'ghost_floor_lamp pumpkin_lantern',decor:'haunted_fireplace gothic_curtain_window cat_ear_mirror bat_pumpkin_clock',plants:'cauldron_planter',textiles:'bat_rug'}))for(const id of ids.split(' '))USE_BY_ID['halloween_'+id]=category;
 for(const [category,ids]of Object.entries({pets:'cat_tree',seating:'sofa',appliances:'television',decor:'window wall_shelf clock bookcase_top tea_tray books',storage:'console bookcase record_cabinet',plants:'tree console_plant',textiles:'rug'}))for(const id of ids.split(' '))USE_BY_ID['living_ref_'+id]=category;
 for(const [category,ids]of Object.entries({decor:'window memo wall_shelves headphone_board',appliances:'printer_set',plants:'cabinet_plants',lighting:'floor_light task_lamp',storage:'cart',textiles:'rug entry_mat'}))for(const id of ids.split(' '))USE_BY_ID['study_ref_'+id]=category;
@@ -36,7 +37,7 @@ export function furnitureActions(a){
  if(isMirror(a))actions.push('臭美','穿搭（同房间需衣柜）');
  if(a.seats?.length)actions.push('坐坐');if(a.beds?.length)actions.push('躺下休息');if(a.holdable)actions.push('抱抱');
  if(a.surface==='floor'&&a.waterable===true)actions.push('浇水');if(a.appliance==='fridge')actions.push('开关冰箱');
- const kind={race:'玩赛车（需配座椅）',rhythm:'玩圆环音游',computer:'玩电脑',stream:'直播'}[a.activity?.kind];if(kind)actions.push(kind);
+ const kind={race:'玩赛车（需配座椅）',rhythm:'玩圆环音游'}[a.activity?.kind];if(kind)actions.push(kind);
  if(a.id==='gaming_desk')actions.push('玩电脑 / 直播（需配设备和座椅）');
  if(a.dining)actions.push('吃饭（需配餐椅）');
  if(['show_kitchen_island','show_kitchen_bench','kitchen_ref_breakfast'].includes(a.id))actions.push('吃饭（中岛、长凳与早餐托盘组合）');

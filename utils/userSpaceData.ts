@@ -1,5 +1,6 @@
 import { prepareInheritedHistory } from './characterTransferHistory';
 import { DB, openSpaceDB } from './db';
+import { writeBackupPage } from './backupPageWriter';
 import type { CharacterProfile } from '../types';
 import { createLocalId } from './localId';
 import { migrateDataUrlToRef } from './blobRef';
@@ -8,10 +9,19 @@ import { blobStore } from './blobStore';
 import { withSharedAssetLock } from './sharedAssetLock';
 import { VR_LIBRARY_RECORD } from './vrWorld/library';
 import { listUserSpaces, saveUserSpaces, selectUserSpace, SESSION_SPACE_ID, rawSpaceStorage, assertUserSpaceAvailable, type UserSpace } from './userSpaces';
+import { flushLocalDocuments, resetLocalDocuments } from './localDocuments';
 import { beginUserSpaceTransition, cancelUserSpaceTransition } from './userSpaceTransition';
 import { deleteSpaceSafetySnapshots, resetAllCharacterSafetySnapshots, scheduleCharacterSafetySnapshot } from './characterSafetySnapshots';
 
 const spaceIdFromDbName = (name: string) => name.startsWith('AetherOS_Data__') ? name.slice('AetherOS_Data__'.length) : name === 'AetherOS_Data' ? 'default' : '';
+
+export function readSpaceRow<T = any>(db: IDBDatabase, store: string, key: IDBValidKey): Promise<T | undefined> {
+    if (!db.objectStoreNames.contains(store)) return Promise.resolve(undefined);
+    return new Promise((resolve, reject) => {
+        const req = db.transaction(store).objectStore(store).get(key);
+        req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+    });
+}
 
 export function readSpaceStore<T = any>(db: IDBDatabase, store: string): Promise<T[]> {
     if (!db.objectStoreNames.contains(store)) return Promise.resolve([]);
@@ -26,7 +36,7 @@ export async function assertUniqueSpaceCharacters(incoming: Map<string, Array<{ 
     for (const spaceId of spaces) {
         const chars = incoming.get(spaceId) ?? await readSpaceStore(await openSpaceDB(spaceId), 'characters');
         for (const char of chars) {
-            if (owners.has(char.id) && owners.get(char.id) !== spaceId) throw new Error('备份中的角色编号已属于另一个用户空间。恢复原存档请回到原用户；从其他网址或 App 搬来，请使用设置里的「迁入独立用户」，自动新建用户并保留聊天和记忆。');
+            if (owners.has(char.id) && owners.get(char.id) !== spaceId) throw new Error('备份中的角色编号已属于另一个用户空间。恢复原存档请切换至原用户；从其他网址或 App 迁入请使用「设置」中的「迁入独立用户」，将自动新建用户并保留聊天和记忆。');
             owners.set(char.id, spaceId);
         }
     }
@@ -43,35 +53,22 @@ export function commitSpaceRows(db: IDBDatabase, tables: Record<string, any[]>, 
             for (const row of rows) insertOnly.includes(name) ? store.add(row) : store.put(row);
         }
         } catch (error) { tx.abort(); reject(error); }
-    }).then(async () => {
-        const spaceId = spaceIdFromDbName(db.name);
-        if (!spaceId || !Object.prototype.hasOwnProperty.call(tables, 'characters')) return;
-        if (replace) await deleteSpaceSafetySnapshots(spaceId);
-        for (const row of tables.characters || []) {
-            if (row?.id && typeof row.name === 'string') scheduleCharacterSafetySnapshot(spaceId, row);
-        }
-    });
+    }).then(() => Object.prototype.hasOwnProperty.call(tables, 'characters') ? snapshotWrittenCharacters(db, tables.characters || [], replace) : undefined);
+}
+/** 角色表写入后登记安全快照，整表替换时先删掉原来的。 */
+export async function snapshotWrittenCharacters(db: IDBDatabase, rows: readonly any[], replace: boolean) {
+    const spaceId = spaceIdFromDbName(db.name);
+    if (!spaceId) return;
+    if (replace) await deleteSpaceSafetySnapshots(spaceId);
+    for (const row of rows) if (row?.id && typeof row.name === 'string') scheduleCharacterSafetySnapshot(spaceId, row);
 }
 /**
  * 替换模式下清空一张表。keepIds 是本机专属、导出时被滤掉的行（如 assets 的 ls_mirror_v1、user_spaces_catalog_v1），
  * 和清空放在同一个事务里补回去：之后逐页写入时中途失败，这些行也还在。
  */
-export function clearSpaceTable(db: IDBDatabase, table: string, keepIds: string[] = [], firstRows: readonly unknown[] = []): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(table, 'readwrite'), store = tx.objectStore(table);
-        // 请求按发出顺序执行：先读出要留的行，清空完成后再写回。
-        const kept = keepIds.map(id => store.get(id));
-        store.clear().onsuccess = () => {
-            try {
-                for (const req of kept) if (req.result !== undefined) store.put(req.result);
-                for (const row of firstRows) store.put(row);
-            } catch (error) { tx.abort(); reject(error); }
-        };
-        tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error || new Error('用户空间保存失败'));
-    }).then(async () => {
-        const spaceId = spaceIdFromDbName(db.name);
-        if (spaceId && table === 'characters') await deleteSpaceSafetySnapshots(spaceId);
-    });
+export async function clearSpaceTable(db: IDBDatabase, table: string, keepIds: readonly IDBValidKey[] = [], firstRows: readonly any[] = []): Promise<void> {
+    await writeBackupPage(db, table, [...firstRows], true, undefined, keepIds);
+    if (table === 'characters') await snapshotWrittenCharacters(db, firstRows, true);
 }
 const waitUntilVisible = (doc: Document) => new Promise<void>(resolve => {
     if (doc.visibilityState !== 'hidden') { resolve(); return; }
@@ -130,6 +127,7 @@ export async function forgetSpacePetFolder(id:string){
 }
 /** Called only by the existing explicit "reset all data" confirmation. */
 export async function resetAllUserSpaces() {
+    await flushLocalDocuments();
     const { deleteCollaborationSpace } = await import('../features/collaboration/store');
     const spaces = listUserSpaces();
     if (!spaces.some(s => s.id === 'default')) spaces.push({ id: 'default', name: '共享素材' });
@@ -140,7 +138,10 @@ export async function resetAllUserSpaces() {
     }
     await resetAllCharacterSafetySnapshots();
     for(const space of spaces)await forgetSpacePetFolder(space.id);
+    await resetLocalDocuments();
     rawSpaceStorage?.clear();
+    // 随后只是刷新页面，会话存储不会自己清：里面有没完成的送审登录编号、通知要跳去的角色等
+    try { window.sessionStorage.clear(); } catch (error) { console.warn('[reset] 会话存储清理失败', error); }
 }
 export async function switchUserSpace(id: string) {
     if (id === SESSION_SPACE_ID) return;
@@ -150,6 +151,7 @@ export async function switchUserSpace(id: string) {
     await beginUserSpaceTransition(id, target.name);
     try { window.sessionStorage.setItem('sully_space_switch_notice', id); } catch { /* Optional reminder. */ }
     try {
+    await flushLocalDocuments();
     selectUserSpace(id);
     // Database and localStorage bindings remain pinned until the old JS environment is destroyed.
     window.location.reload();
@@ -161,7 +163,7 @@ const EXPERIENCE_FIELDS = [
     'activeBuffs', 'buffInjection', 'selfInsights', 'guidebookInsights', 'savedDateState', 'savedRoomState',
     'lastRoomDate', 'dreamLogs', 'specialMomentRecords', 'videoCallPerformancePersona',
     'videoCallPerformancePersonaGeneratedAt', 'homeContextBridgeVersion', 'contextFollowsMemoryPalaceHwm',
-    'hideBeforeMessageId', 'contextStartMessageId', 'contextUserStartMessageId', 'userPersona',
+    'hideBeforeMessageId', 'contextUserStartMessageId', 'userPersona',
     'writerPersona', 'writerPersonaGeneratedAt',
 ] as const;
 export function cloneCharacterForSpace(source: CharacterProfile, id: string): CharacterProfile {
@@ -223,8 +225,7 @@ async function inheritSpaceCharactersUnderLease(sourceId: string, ids: string[],
     const idMap = new Map(originals.map(c => [c.id, createLocalId()]));
     const groups = (await readSpaceStore(source, 'character_groups')).filter(g => originals.some(c => c.groupId === g.id));
     const groupIds = new Map(groups.map(g => [g.id, createLocalId()]));
-    const vrSettings = await readSpaceStore(source, 'vr_settings');
-    const sourceCategories: any[] = vrSettings.find(row => row.id === VR_LIBRARY_RECORD)?.categories || [];
+    const sourceCategories: any[] = (await readSpaceRow(source, 'vr_settings', VR_LIBRARY_RECORD))?.categories || [];
     const selectedCategories = new Set(originals.flatMap(c => c.vrState?.preferredNovelCategoryIds || []));
     const selectedBooks = new Set(originals.flatMap(c => c.vrState?.preferredNovelIds || []));
     const novels = (await readSpaceStore(source, 'vr_novels')).filter(n => selectedBooks.has(n.id) || selectedCategories.has(n.categoryId));
@@ -268,7 +269,7 @@ async function inheritSpaceCharactersUnderLease(sourceId: string, ids: string[],
         let blob = typeof storedRef === 'string' && storedRef.startsWith('blobref:') ? await DB.getBlobAsset(storedRef.slice(8)) : null;
         let blobRef = blob?.size && /^blobref:[A-Za-z0-9_]+$/.test(storedRef) ? storedRef : undefined;
         if (!blob?.size) {
-            const inline = row?.data instanceof Blob ? row.data : row?.data?.blob;
+            const inline = row?.data?.blob;
             blob = inline instanceof Blob && inline.size ? inline : await DB.getBlobAsset(voiceId);
             if (!blob?.size) { missingVoiceIds.add(voiceId); continue; }
         }
@@ -337,7 +338,7 @@ async function inheritSpaceCharactersUnderLease(sourceId: string, ids: string[],
         character_groups: groups.map(g => ({ ...g, id: groupIds.get(g.id) })),
         vr_novels: novels.map(n => ({ ...n, id: novelIds.get(n.id), categoryId: categoryIds.get(n.categoryId) })),
         vr_settings: categories.length ? [{ id: VR_LIBRARY_RECORD, categories: [
-            ...((await readSpaceStore(target, 'vr_settings')).find(row => row.id === VR_LIBRARY_RECORD)?.categories || []),
+            ...((await readSpaceRow(target, 'vr_settings', VR_LIBRARY_RECORD))?.categories || []),
             ...categories.map(c => ({ ...c, id: categoryIds.get(c.id) })),
         ] }] : [],
         assets: inheritedAssets,

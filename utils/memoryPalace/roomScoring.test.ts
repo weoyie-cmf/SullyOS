@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { bm25Index } from './bm25Index';
 import { calculateEffectiveImportance } from './consolidation';
 import { hybridSearch } from './hybridSearch';
 import { vectorSearch } from './vectorSearch';
@@ -12,6 +13,35 @@ const node = (id: string, room: unknown): MemoryNode => ({
     importance: 8, createdAt: now - 7 * 24 * 3600_000, lastAccessedAt: now - 24 * 3600_000,
     accessCount: 2, embedded: true, tags: [], links: [], mood: 'happy',
 } as MemoryNode);
+
+it('剧情与角色检索双向隔离，即使预载与远端候选混入了同名事件', async () => {
+    const ordinary = node('daily', 'living_room');
+    const novel = { ...node('novel', 'living_room'), charId: 'story-theater:one' };
+    const another = { ...novel, id: 'another', charId: 'story-theater:two' };
+    const allNodes = [ordinary, novel, another];
+    vi.mocked(vectorSearch).mockResolvedValue(allNodes.map(memory => ({ node: memory, similarity: 1 })));
+    for (const current of allNodes) {
+        const hits = await hybridSearch('一起看花的约定', current.charId, {} as any, 15, undefined,
+            { queryVector: Float32Array.of(1, 0), allNodes, allVectors: [] });
+        expect(hits.map(hit => hit.node.id)).toEqual([current.id]);
+    }
+});
+
+it.each(['indexed', 'dual'])('已保存的 %s 检索模式会启用关键词索引并排除归档节点', async mode => {
+    const active = node('active', 'study');
+    const archived = { ...node('archived', 'study'), archived: true };
+    localStorage.setItem('bm25_mode', mode);
+    onTestFinished(() => {
+        localStorage.removeItem('bm25_mode');
+        bm25Index.dropAll();
+    });
+    vi.mocked(vectorSearch).mockResolvedValue([]);
+    const hits = await hybridSearch('看花', active.charId, {} as any, 15, undefined,
+        { queryVector: Float32Array.of(1, 0), allNodes: [active, archived], allVectors: [] });
+
+    expect(bm25Index.has(active.charId)).toBe(true);
+    expect(hits.map(hit => hit.node.id)).toEqual([active.id]);
+});
 
 it.each([undefined, null, '', '客厅', 'unknown-room', '__proto__', 'constructor', 'toString', 42])(
     'invalid room %s uses the same finite scoring fallback without modifying the memory', async room => {

@@ -12,11 +12,14 @@
  */
 
 import { formatContractCardForContext } from './contractCard';
-import type { Message, Emoji } from '../types';
+import type { Message, Emoji, VRCardMeta } from '../types';
+import { libraryCardPrompt } from './vrWorld/libraryCard';
 import { formatLifeSimResetCardForContext } from './lifeSimChatCard';
 import { formatQixiEventCardForContext, tryParseQixiEventChatCard } from './qixiChatCard';
+import { christmasWishTag, formatChristmasEventCardForContext, tryParseChristmasEventChatCard } from './christmasChatCard';
 import { formatTransferRecord } from './transferFormat';
 import { formatStatCount } from './videoParser';
+import { getXhsCardDisplay } from './xhsCardDisplay';
 import {secretNoteContext} from './secretNote';
 import {friendFeedShareContext} from './friendFeedShareContext';
 import { formatSARModuleEventsForContext } from './vrWorld/sarModuleRuntime';
@@ -116,6 +119,7 @@ export function normalizeMessageContent(
     userName: string,
 ): string {
     const type = msg.type as string;
+    if (type === 'vr_card') return libraryCardPrompt(typeof msg.content === 'string' ? msg.content : '', msg.metadata as VRCardMeta | undefined);
     if (type === 'contract_card') return msg.metadata?.contractCard
         ? formatContractCardForContext(msg.metadata.contractCard, undefined, charName, userName) : '[时光契约卡片]';
     if (type === 'secret_note') return secretNoteContext(msg.content);
@@ -160,6 +164,8 @@ export function normalizeMessageContent(
             }
             const qixiCard = tryParseQixiEventChatCard(card);
             if (qixiCard) return formatQixiEventCardForContext(qixiCard, 'archive');
+            const christmasCard = tryParseChristmasEventChatCard(card);
+            if (christmasCard) return formatChristmasEventCardForContext(christmasCard, 'archive');
             if (card?.type === 'guidebook_card') {
                 const diff = (card.finalAffinity ?? 0) - (card.initialAffinity ?? 0);
                 return `[攻略本游戏结算] ${charName}和${userName}玩了一局"攻略本"恋爱小游戏（${card.rounds || '?'}回合）。结局：「${card.title || '???'}」 好感度变化：${card.initialAffinity} → ${card.finalAffinity}（${diff >= 0 ? '+' : ''}${diff}） ${charName}的评语：${card.charVerdict || '无'} ${charName}对${userName}的新发现：${card.charNewInsight || '无'}`;
@@ -296,14 +302,16 @@ export function normalizeMessageContent(
         const commentsPart = comments.length
             ? `\n评论区：\n${comments.slice(0, 15).map((c: any) => `· ${c.author || '匿名'}：${c.content}`).join('\n')}`
             : '';
-        const stats = [
-            note.likes != null ? note.likes + '赞' : '',
+        const { likes, detailHint } = getXhsCardDisplay(note, msg.role === 'user');
+        const stats = detailHint ? '' : [
+            likes !== undefined ? likes + '赞' : '',
             note.collects != null ? note.collects + '收藏' : '',
             note.commentCount != null ? note.commentCount + '评论' : '',
             note.shareCount != null ? note.shareCount + '分享' : '',
         ].filter(Boolean).join(' · ');
         const details = (stats ? '\n互动：' + stats : '') + commentsPart;
         if (desc) return `${head}\n笔记正文：\n${desc}${details}`;
+        if (note.detailStatus === 'loaded') return `${head}${details}\n（注：已读到笔记详情，卡片里没有可读的正文。）`;
         // 只有标题（没部署 MCP / 没抓到正文）：角色至少知道是哪篇笔记，但别假装读过正文。
         if (title) return `${head}${details}\n（注：只拿到了笔记标题，正文/图片没抓到；可用原链接调用已配置的解析工具。别假装读过正文。）`;
         return `${head}${details}\n（注：这篇笔记的内容没能获取到。）`;
@@ -392,6 +400,9 @@ export function normalizeMessageContent(
             `[SAR判定边界] 「${title}」造成的外显是实际发生、可以记住和回应的经历；但外显措辞不代表真实内心、事实、永久人格、长期偏好或关系变化。`,
         ].filter(Boolean).join('\n');
     }
+
+    const wishTag = christmasWishTag(msg);
+    if (wishTag && msg.content) return `${wishTag} ${msg.content}`;
 
     // 默认：text / 未知类型 → 用 content
     return msg.content || '';

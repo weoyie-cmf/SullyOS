@@ -73,8 +73,8 @@ describe('localStorage IndexedDB 镜像 (lsMirror)', () => {
 
     it('SAR 存档、悬浮球、瑞幸 MCP、音乐登录与更新公告已读标记在 localStorage 被清后完整自愈', async () => {
         localStorage.setItem('vr_fishing_market_v1', '{"coins":9999,"dinosaurGarden":{"eggs":3},"sarFamiliarity":{"aiven":88}}');
-        localStorage.setItem('vr_sar_club_v1', '{"seenIntro":true}');
-        localStorage.setItem('vr_sar_gacha_v1', '{"chips":["ssr-1"]}');
+        localStorage.setItem('vr_sar_simulations_v1', '{"runs":["sim-1"]}');
+        localStorage.setItem('vr_sar_session_theme_v1', 'night');
         localStorage.setItem('vr_sar_module_shop_v1', '{"modules":["mod-a"]}');
         localStorage.setItem('sully_navigation_ball_enabled_v1', 'true');
         localStorage.setItem('sully_navigation_ball_slots_v1', '["Chat","VRWorld","Settings"]');
@@ -84,6 +84,9 @@ describe('localStorage IndexedDB 镜像 (lsMirror)', () => {
         localStorage.setItem('sullyos_update_2026_09_11_sar_seen', '1');
         localStorage.setItem('sullyos_update_user_spaces_v1_seen', '1');
         localStorage.setItem('sullyos_update_20261216_desktop_pet_seen', '1');
+        localStorage.setItem('sullyos_update_20261221_christmas_seen', '1');
+        localStorage.setItem('sullyos_update_20261224_christmas_moment_seen', '1');
+        localStorage.setItem('sullyos_update_20261227_winter_seen', '1');
         localStorage.setItem('sullyos_disclaimer_accepted', '1700000000000');
 
         await snapshotLocalStorageMirror();
@@ -91,9 +94,8 @@ describe('localStorage IndexedDB 镜像 (lsMirror)', () => {
 
         const restored = await healLocalStorageMirror();
         expect(restored).toEqual(expect.arrayContaining([
-            'vr_fishing_market_v1',
-            'vr_sar_club_v1',
-            'vr_sar_gacha_v1',
+            'vr_sar_simulations_v1',
+            'vr_sar_session_theme_v1',
             'vr_sar_module_shop_v1',
             'sully_navigation_ball_enabled_v1',
             'sully_navigation_ball_slots_v1',
@@ -104,14 +106,18 @@ describe('localStorage IndexedDB 镜像 (lsMirror)', () => {
             'sullyos_update_user_spaces_v1_seen',
             'sullyos_disclaimer_accepted',
         ]));
-        expect(localStorage.getItem('vr_fishing_market_v1')).toBe('{"coins":9999,"dinosaurGarden":{"eggs":3},"sarFamiliarity":{"aiven":88}}');
-        expect(localStorage.getItem('vr_sar_gacha_v1')).toBe('{"chips":["ssr-1"]}');
+        expect(localStorage.getItem('vr_fishing_market_v1')).toBeNull();
+        expect(MIRRORED_KEYS).not.toContain('vr_fishing_market_v1');
+        expect(localStorage.getItem('vr_sar_simulations_v1')).toBe('{"runs":["sim-1"]}');
         expect(localStorage.getItem('sully_navigation_ball_enabled_v1')).toBe('true');
         expect(localStorage.getItem('aetheros.luckin.mcpToken')).toBe('lk-secret');
         expect(localStorage.getItem('sully_music_cfg_v1')).toBe('{"workerUrl":"","cookie":"MUSIC_U=abc","quality":"exhigh"}');
         expect(localStorage.getItem('sullyos_update_2026_09_11_sar_seen')).toBe('1');
         expect(localStorage.getItem('sullyos_update_user_spaces_v1_seen')).toBe('1');
         expect(localStorage.getItem('sullyos_update_20261216_desktop_pet_seen')).toBe('1');
+        expect(localStorage.getItem('sullyos_update_20261221_christmas_seen')).toBe('1');
+        expect(localStorage.getItem('sullyos_update_20261224_christmas_moment_seen')).toBe('1');
+        expect(localStorage.getItem('sullyos_update_20261227_winter_seen')).toBe('1');
     });
 
     it('记忆宫殿水位线在 localStorage 被清后从 IndexedDB mp_hwm_v1_* 批量自愈', async () => {

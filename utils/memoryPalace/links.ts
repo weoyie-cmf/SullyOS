@@ -16,6 +16,7 @@ import { safeFetchJson } from '../safeApi';
 import { MIN_FIXED_OUTPUT_TOKENS } from '../outputLimit';
 import { safeParseJsonArray } from './jsonUtils';
 import { getEmotionVA, emotionDistance } from './emotionSpace';
+import { withMemoryLlmParams } from './requestParams';
 
 const TEMPORAL_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 小时
 const CO_ACTIVATION_INCREMENT = 0.05;
@@ -84,11 +85,12 @@ strength 范围 0.3-0.8。没有关联返回 []。只输出 JSON。`;
             `${llmConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`,
             {
                 method: 'POST',
+                signal: llmConfig.signal,
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${llmConfig.apiKey || 'sk-none'}`,
                 },
-                body: JSON.stringify({
+                body: JSON.stringify(withMemoryLlmParams({
                     model: llmConfig.model,
                     messages: [
                         { role: 'system', content: prompt },
@@ -97,8 +99,7 @@ strength 范围 0.3-0.8。没有关联返回 []。只输出 JSON。`;
                     temperature: 0.2,
                     max_tokens: MIN_FIXED_OUTPUT_TOKENS,
                     stream: false,
-                }),
-                __sullyFixedOutputLimit: true,
+                }, llmConfig)),
             },
             2, 90_000, { appId: 'memorypalace', appName: '记忆宫殿', ...(charId ? { charId } : {}), purpose: '记忆关联' }
         );

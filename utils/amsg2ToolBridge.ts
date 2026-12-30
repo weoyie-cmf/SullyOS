@@ -37,6 +37,7 @@ import {
   type FireScheduleTimeOpts, MIN_SCHEDULE_LEAD_MS, resolveSendAtMs,
 } from './amsgFireSchedule';
 import { resolveCharTimeZone } from './timezone';
+import { warnOnSaveFailure } from './saveFailureNotice';
 
 // ─── OpenAI tools schema ───
 
@@ -94,7 +95,7 @@ export interface Amsg2ToolDeps {
   getConfig: () => ActiveMsg2CharacterConfig | undefined;
   /** 写回任务清单：刷新 getConfig 的来源，同时落 React state / DB。 */
   setConfig: (config: ActiveMsg2CharacterConfig) => void;
-  /** 本轮已经真跑过的调用（同名同参）。executeAmsg2Tool 自己维护，调用方只管传下去。 */
+  /** 本轮已经真跑过的调用（同名同参）。executeAmsg2ToolWithOutcome 自己维护，调用方只管传下去。 */
   seenCalls: ToolCallRecord[];
 }
 
@@ -126,7 +127,7 @@ export const createAmsg2ToolSession = (base: {
     getConfig: () => liveConfig,
     setConfig: (config) => {
       liveConfig = config;
-      base.updateCharacter(base.char.id, { activeMsg2Config: config });
+      warnOnSaveFailure(base.updateCharacter(base.char.id, { activeMsg2Config: config }), '[amsg2Tool] 任务清单记账失败');
     },
   };
 };
@@ -216,7 +217,7 @@ const taskSignature = (deps: Amsg2ToolDeps): string =>
     ].join(':'))
     .join('|');
 
-/** 执行一次工具调用，连同结局一起返回（工具循环用这个；只要回话的用 executeAmsg2Tool）。 */
+/** 执行一次工具调用，连同结局一起返回。 */
 export const executeAmsg2ToolWithOutcome = async (
   toolName: string,
   args: Record<string, any>,
@@ -292,12 +293,6 @@ export const executeAmsg2ToolWithOutcome = async (
   }
 };
 
-export const executeAmsg2Tool = async (
-  toolName: string,
-  args: Record<string, any>,
-  deps: Amsg2ToolDeps,
-): Promise<string> => (await executeAmsg2ToolWithOutcome(toolName, args, deps)).text;
-
 /** tasks 已归一化成数组的 config，下面的 handler 直接 `config.tasks` 即可。 */
 type LoadedConfig = ActiveMsg2CharacterConfig & { tasks: ActiveMsg2TaskRecord[] };
 
@@ -318,8 +313,6 @@ const persistTasks = (
   deps.setConfig({
     ...config,
     tasks: pruneStaleTasks(tasks, Date.now()),
-    lastSyncedAt: Date.now(),
-    lastError: undefined,
   });
 };
 
@@ -450,7 +443,7 @@ async function handleSchedule(args: Record<string, any>, deps: Amsg2ToolDeps): P
   // 回话里的时间用折好的绝对时刻按角色时区渲染。拿 args.send_at 原串渲染会折两次
   // （先被 new Date 按设备解析，再换算到角色时区），角色刚排完就把时间说错。
   return `${head}将在 ${formatTaskTime(result.firstSendAt, charTz)} 开始生成${recurrenceDesc}。`
-    + `模式：${describeTaskMode(record)}，策略：${describeExpirePolicy(expirePolicy)}。`;
+    + `模式：${describeTaskMode(record)}，策略：${describeExpirePolicy(expirePolicy, 'character')}。`;
 }
 
 /** 按 task_id 参数（或"只有一个就选它"）解出目标任务；解不出返回给 LLM 的提示文案。 */
@@ -524,7 +517,7 @@ async function handleList(deps: Amsg2ToolDeps): Promise<string> {
     // 否则角色查到一条每天的任务显示的是好几天前，会当成已经过去的。
     const state = describeTaskProgress(t, null, now);
     return `- [${shortTaskId(t.taskUuid)}] ${formatTaskTime(currentOccurrenceMs(t, now) ?? t.firstSendTime, charTz)} ${describeRecurrence(t.recurrenceType)}`
-      + ` · ${describeTaskMode(t)} · ${describeExpirePolicy(t.expirePolicy)} · ${state}`
+      + ` · ${describeTaskMode(t)} · ${describeExpirePolicy(t.expirePolicy, 'character')} · ${state}`
       + `${t.lastError ? ` · ⚠ ${t.lastError}` : ''}`;
   });
   return `当前角色的任务列表：\n${lines.join('\n')}`;

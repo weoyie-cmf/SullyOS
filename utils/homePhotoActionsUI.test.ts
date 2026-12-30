@@ -14,11 +14,18 @@ let root:ReturnType<typeof createRoot>;
 afterEach(()=>{act(()=>root.unmount());vi.restoreAllMocks();});
 function setup(pose=vi.fn().mockResolvedValue(undefined),romantic=true){
  const interaction=vi.fn().mockResolvedValue(undefined),refresh=vi.fn();
- function Harness(){const [compact,setCompact]=useState(false);return React.createElement(PhotoActions,{editor:{canPlaySocial:()=>romantic,setPhotoPose:pose,setPhotoInteraction:interaction} as any,actors:[{id:'a',label:'小栗'},{id:'b',label:'你'}],refresh,compact,onPreview:()=>setCompact(true),onExpand:()=>setCompact(false)});}
+ function Harness(){const [compact,setCompact]=useState(false);return React.createElement(PhotoActions,{editor:{canPlayPhoto:()=>romantic,setPhotoPose:pose,setPhotoInteraction:interaction} as any,actors:[{id:'a',label:'小栗'},{id:'b',label:'你'}],refresh,compact,onPreview:()=>setCompact(true),onExpand:()=>setCompact(false)});}
  root=createRoot(host);act(()=>root.render(React.createElement(Harness)));return {pose,interaction,refresh};
 }
 async function click(name:string){const button=Array.from(host.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)===name)!;expect(button).toBeTruthy();await act(async()=>button.click());}
 const browser=()=>host.querySelector<HTMLElement>('.photo-action-browser')!;
+it('shows Christmas stills for rigged actors and starts at the main gesture',async()=>{
+ const pose=vi.fn().mockResolvedValue(undefined);
+ root=createRoot(host);
+ act(()=>root.render(React.createElement(PhotoActions,{editor:{canPlayPhoto:()=>true,setPhotoPose:pose} as any,actors:[{id:'a',label:'小栗',rigged:true}],refresh:vi.fn()})));
+ await click('双手送礼');
+ expect(pose).toHaveBeenCalledWith('a','christmas-gift',2.65);
+});
 it('collapses after a loaded action, switches in preview, and preserves selection on reopening',async()=>{
  const {pose}=setup();await click('挥手');expect(pose).toHaveBeenLastCalledWith('a','wave',1);expect(browser().hidden).toBe(true);
  await click('下一个拍照动作');expect(pose).toHaveBeenLastCalledWith('a','smile',1);expect(host.querySelector('.photo-action-preview strong')?.textContent).toBe('微笑');

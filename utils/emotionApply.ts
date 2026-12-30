@@ -1,3 +1,4 @@
+import { hasLabelledThinking, splitInlineThinking } from './assistantThinking';
 import { DB } from './db';
 import {parseHomeEmotion} from './homeEmotion';
 import type { CharacterProfile, CharacterBuff } from '../types';
@@ -22,7 +23,7 @@ const announceEmotionFailed = (charData: CharacterProfile, reason: string): void
 // 角色「最后一次内心独白(InnerState)」的轻量缓存（localStorage）。
 // innerState 是瞬时产物，这里在情绪评估落地的共用点顺手缓存一份，供别处（如查手机首页）读取，
 // 不额外动 CharacterProfile / DB schema。
-export {getLastInnerState, lastInnerStateKey} from './emotionState';
+export {getLastInnerState} from './emotionState';
 import {lastInnerStateKey} from './emotionState';
 
 // 情绪评估结果「解析 + 落 buff」的共用实现.
@@ -31,9 +32,8 @@ import {lastInnerStateKey} from './emotionState';
 //   1. 本地模式: 客户端跑 eval LLM 拿到 raw, 调本函数落地.
 //   2. instant 模式: worker 跑 eval LLM, 把 raw 作为 emotion_update push 推回, 客户端 flush 时调本函数落地.
 //
-// 入参 rawText = LLM 返回的原始文本 (可能含 ```json 包裹). 返回 innerState (意识流) 字符串或 null,
-// 调用方负责把它喂回下一轮 prompt (evolvedNarrative). buff 的应用 (写 DB + 广播 emotion-updated)
-// 在本函数内完成.
+// 入参 rawText = LLM 返回的原始文本 (可能含 ```json 包裹). 返回 innerState (意识流) 字符串或 null.
+// innerState 的保存与广播、buff 的应用 (写 DB + 广播 emotion-updated) 都在本函数内完成.
 
 const sanitizeBuffs = (buffs?: CharacterBuff[]): CharacterBuff[] => {
     if (!Array.isArray(buffs)) return [];
@@ -297,7 +297,8 @@ const salvageFields = (repairedRaw: string): EmotionEvalResult | null => {
  * 转义字符串内裸引号 → 去尾逗号 → 补全截断. 全灭后走字段级正则抢救. 实在没有 → null.
  */
 export function parseEmotionEvalOutput(rawText: string): EmotionEvalResult | null {
-    const raw = (rawText || '').trim();
+    // 思考里常先打一份 JSON 草稿，不能抢在正式结果前面；整段都在思考标签里时才退回原文。
+    const raw = splitInlineThinking(rawText || '').content.trim() || (rawText || '').trim();
     if (!raw) return null;
 
     const candidates: string[] = [];
@@ -367,6 +368,7 @@ export function extractAssistantText(message: any): string {
             .join('\n');
         if (joined.trim()) return joined;
     }
+    if (hasLabelledThinking(message)) return '';
     const r = message.reasoning_content;
     if (typeof r === 'string' && r.trim()) return r;
     return '';
@@ -394,7 +396,7 @@ export async function applyEmotionEvalRaw(
                 try {await landHomeSecrets(charData.id, {}, requestId, rawText);} catch { /* Failure is announced below. */ }
             }
             console.warn('🎭 [Emotion] Could not parse eval output (all repairs + salvage failed):', (rawText || '').slice(0, 300));
-            announceEmotionFailed(charData, '评估模型的输出不是可解析的 JSON（模型掉格式，可换个评估模型试试）');
+            announceEmotionFailed(charData, '评估模型的输出格式有误，无法解析，可更换评估模型后重试');
             return null;
         }
         if (result.salvaged) {
@@ -459,7 +461,7 @@ export async function applyEmotionEvalRaw(
         return innerStateOut;
     } catch (e: any) {
         console.warn('🎭 [Emotion] applyEmotionEvalRaw failed:', e?.message);
-        announceEmotionFailed(charData, `评估结果落库失败：${e?.message || '未知错误'}`);
+        announceEmotionFailed(charData, `评估结果保存失败：${e?.message || '未知错误'}`);
         return null;
     }
 }

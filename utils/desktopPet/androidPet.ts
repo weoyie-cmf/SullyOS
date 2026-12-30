@@ -9,6 +9,7 @@ import {petEvent,recordLookSync,recordScreenshotRestore} from './actions';
 import {clampPetScalePx, resolvePetScalePx, resolveRoamMode, type PetState} from './state';
 
 export interface AndroidPetStatus {
+    extendedReactions?: boolean;
     canChangeLook?: boolean;
     livePuppet?: boolean;
     denseFrames?: boolean;
@@ -100,6 +101,7 @@ const SHOT_TIMEOUT_MS=150_000;
 type PendingShot={ticket:string;controller:AbortController;until:number;timer:number};
 type Session = {
     id:string; name:string; token:string; scale:number; settings:string; ready:boolean;
+    extendedReactions:boolean;
     source:CharacterProfile; dp:typeof import('./androidFrames').androidPetSizeDp;
     nextLook?:VectorPetStudioSlot; updatingLook?:Promise<void>;
     care?:string; shot?:PendingShot; lastShot?:string;
@@ -209,7 +211,7 @@ export async function finishAndroidPetScreenshot(id:string,ticket:string,line?:s
 
 function sendCare(state?:PetState) {
     const active=owner;
-    if(!active?.ready||!plugin.care)return;
+    if(!active?.ready)return;
     const data=state&&androidCare(state,active.id);
     const key=JSON.stringify(data??null);
     if(active.care===key)return;
@@ -259,7 +261,7 @@ async function receive({petId,ticket,kind}:Incoming) {
         // Never put a database exception or a profile field on another app's screen.
         const message=err instanceof Error?err.message:'';
         const error=['伙伴已休息','操作已失效','点心已变，请重新选择','行囊已变，请重新确认','团子币不够，口袋饼干可以免费领','团子币不够，可以改带免费饼干',
-            '先修习对应课程再来吧','伙伴正在忙，等回来再出发吧','相册已满，请先整理一张明信片','这段插曲已结束'].includes(message)?message:'没能保存，请回应用查看';
+            '先修习对应课程再来吧','伙伴正在忙，等回来再出发吧','相册已满，请先整理一张明信片','这段插曲已结束'].includes(message)?message:'保存失败，请返回应用查看';
         await plugin.finishCare({...handle,error}).catch(()=>{});
         petEvent('桌面养成失败');
         return;
@@ -301,7 +303,7 @@ async function prepareAppearance(char:CharacterProfile,scalePx:number,valid:()=>
             Math.max(256,Math.min(frameSideLimit,Math.round(androidPetSizeDp(char,scalePx)*frameDensity))))
         : await renderAndroidPetFrames(char,denseFrames===true);
     if (!valid()) return;
-    return {appearance:{frames,...(look && frames.lift && {look})},androidPetSizeDp};
+    return {appearance:{frames,...(look && frames.lift && {look})},androidPetSizeDp,extendedReactions:status.extendedReactions===true};
 }
 
 // One render at a time. Only the newest committed outfit is worth handing off.
@@ -376,13 +378,13 @@ export async function waitForAndroidPetLook(id:string,slot:VectorPetStudioSlot):
 export async function startAndroidPet(char: CharacterProfile, scalePx: number, valid: () => boolean, state?: PetState) {
     const built=await prepareAppearance(char,scalePx,()=>valid() && released.includes(char.id) && !document.hidden);
     if (!built) return;
-    const {appearance,androidPetSizeDp}=built;
-    const lines = androidReactionLines(state, char.id);
+    const {appearance,androidPetSizeDp,extendedReactions}=built;
+    const lines = androidReactionLines(state, char.id, extendedReactions);
     const roamMode = resolveRoamMode(state ?? {});
-    if(plugin.addListener)await (listening??=plugin.addListener('petCommand',receive).catch(()=>{listening=undefined;}));
+    await (listening??=plugin.addListener('petCommand',receive).catch(()=>{listening=undefined;}));
     if(!valid()||document.hidden||!released.includes(char.id))return;
     const current:Session = {id:char.id,name:char.name,token:crypto.randomUUID(),source:char,dp:androidPetSizeDp,
-        scale:scalePx,settings:JSON.stringify({lines,roamMode}),ready:false};
+        scale:scalePx,settings:JSON.stringify({lines,roamMode}),extendedReactions,ready:false};
     owner?.shot?.controller.abort();
     owner = current;
     let result: AndroidPetStatus;
@@ -415,7 +417,7 @@ export function syncReleasedAndroidPets(ids: readonly string[], state?: PetState
     if (!active.ready || !state) return;
     sendCare(state);
     const scalePx = resolvePetScalePx(state);
-    const lines = androidReactionLines(state, active.id);
+    const lines = androidReactionLines(state, active.id, active.extendedReactions);
     const roamMode = resolveRoamMode(state);
     const encoded = JSON.stringify({lines,roamMode});
     if (active.scale === scalePx && active.settings === encoded) return;

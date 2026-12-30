@@ -14,8 +14,10 @@ export const DINO_CATALOG = [
   {id:'dinosaur-fossil',name:'恐龙骨架',nickname:'小骨',body:'#dfd2b4',accent:'#aa967b',fact:'这是一副用橡皮泥拼出的骨架模型。真实化石与橡皮泥的成分和来历都不一样。'},
   {id:'aiven-chimera',name:'？？？',nickname:'？？？',body:'#b784b5',accent:'#9ebdc9',fact:'霸王龙的身体、三角龙的角、剑龙的骨板、腕龙的脖子。发现于 SAR 活动室水域。艾文：「不知道是什么。」「所以不用纠正。」'},
   {id:'halloween-dinosaur',name:'万圣小恐龙',nickname:'小恶魔',body:'#42364f',accent:'#9a83af',fact:'艾文在万圣夜送来的黑紫色小恐龙，背着一对小恶魔翅膀。看起来乖乖的。'},
+  {id:'christmas-dinosaur',name:'圣诞小恐龙',nickname:'铃铛',body:'#f8fbff',accent:'#dbeaf8',fact:'围巾上的小金铃也是橡皮泥捏的。你晃了晃它，听见艾文在旁边很轻地「叮」了一声。'},
 ] as const;
 export const dinoDefinition=(id:string)=>DINO_CATALOG.find(d=>d.id===id);
+export const holidayDinoSource = (id: string) => id === 'christmas-dinosaur' ? '2026 圣诞节' : id === 'halloween-dinosaur' ? '2026 万圣节' : undefined;
 export const defaultDinoPaint=(id:string):DinoPaint=>{const d=dinoDefinition(id)||DINO_CATALOG[0];return {body:d.body,accent:d.accent};};
 export const DINO_PALETTES = [
   {name:'草莓奶',body:'#d69a9f',accent:'#f3ddba'}, {name:'薄荷糖',body:'#87b5a4',accent:'#e5d6ae'},
@@ -34,12 +36,12 @@ export const DEFAULT_PROPS:GardenProp[]=[
   {id:'picnic-a',kind:'picnic',x:-1.3,z:1.9,rotation:0},{id:'flowers-a',kind:'flowers',x:0,z:-.6,rotation:0},
 ];
 export const createGardenMaps = (): GardenMap[] => [
-  {id:'grassland',name:'溪边草原',theme:'grassland',artVersion:3,props:DEFAULT_PROPS.map(p=>({...p})).concat([{id:'grass-house',kind:'house',x:3.15,z:-2.8,rotation:-.3}])},
-  {id:'coast',name:'贝壳海岸',theme:'coast',artVersion:3,props:[
+  {id:'grassland',name:'溪边草原',theme:'grassland',props:DEFAULT_PROPS.map(p=>({...p})).concat([{id:'grass-house',kind:'house',x:3.15,z:-2.8,rotation:-.3}])},
+  {id:'coast',name:'贝壳海岸',theme:'coast',props:[
     {id:'coast-tree',kind:'tree',x:-3.2,z:-1.8,rotation:0},{id:'coast-palm',kind:'tree',x:-2.15,z:-3.5,rotation:.7},
     {id:'coast-house',kind:'house',x:-2.95,z:.3,rotation:.15},{id:'coast-rock',kind:'rock',x:.3,z:3.3,rotation:.2},
     {id:'coast-sign',kind:'sign',x:-3.2,z:3.6,rotation:0}]},
-  {id:'volcano',name:'火山探险',theme:'volcano',artVersion:3,props:[
+  {id:'volcano',name:'火山探险',theme:'volcano',props:[
     {id:'volcano-main',kind:'volcano',x:-2.8,z:-3,rotation:0},{id:'volcano-rock',kind:'rock',x:-1.4,z:-3.4,rotation:.4},
     {id:'volcano-tent',kind:'tent',x:3.1,z:-2.8,rotation:-.3},{id:'volcano-sign',kind:'sign',x:-3.2,z:3.4,rotation:0},
     {id:'volcano-stump',kind:'stump',x:-3.25,z:0,rotation:0},{id:'volcano-stone',kind:'rock',x:3.25,z:2.6,rotation:0}]},

@@ -1,4 +1,5 @@
 import React, { Component, ErrorInfo } from 'react';
+import { twemojiUrl } from '../../utils/twemoji';
 import { cleanErrorStack, errorDetails, formatUnknownError } from '../../utils/errorSelfCheck';
 import { isChunkLoadError, tryAutoReloadForChunkError } from '../../utils/chunkLoadRecovery';
 import { formatDiagnosticTimestamp, readCompactBuildString, redactRelayTokensInText } from '../../utils/networkRequestSource';
@@ -9,7 +10,6 @@ import { AppID } from '../../types';
 const ERROR_COPY_LABEL = '\u590d\u5236\u62a5\u9519\u4fe1\u606f';
 const ERROR_COPIED_LABEL = '\u5df2\u590d\u5236';
 const ERROR_MANUAL_COPY_LABEL = '\u8bf7\u624b\u52a8\u590d\u5236';
-const ERROR_PROMPT_LABEL = '\u8bf7\u624b\u52a8\u590d\u5236\u62a5\u9519\u4fe1\u606f';
 const ERROR_TITLE = '\u5e94\u7528\u8fd0\u884c\u9519\u8bef';
 const ERROR_RETURN_LABEL = '\u8fd4\u56de\u684c\u9762';
 const CHUNK_ERROR_TITLE = '\u8d44\u6e90\u52a0\u8f7d\u5931\u8d25';
@@ -36,6 +36,8 @@ type AppErrorBoundaryState = {
     autoReloading: boolean;
     /** 加载失败时明确离线，保留页面等待用户联网后手动重试 */
     offlineRecovery: boolean;
+    /** 两条自动复制都失败时，把报错原文铺在页面上让用户自己选中复制 */
+    manualCopyText: string | null;
 };
 
 class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {
@@ -51,6 +53,7 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
             isChunkError: false,
             autoReloading: false,
             offlineRecovery: false,
+            manualCopyText: null,
         };
     }
 
@@ -103,6 +106,7 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
                 isChunkError: false,
                 autoReloading: false,
                 offlineRecovery: false,
+                manualCopyText: null,
             });
         }
     }
@@ -177,7 +181,8 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
             // Fall back to manual copy prompt.
         }
 
-        window.prompt(ERROR_PROMPT_LABEL, errText);
+        // 不用原生 prompt（docs/ui-conventions.md 控件表）：原文铺在页面上，选中即可复制
+        this.setState({ manualCopyText: errText });
         this.updateCopyLabel(ERROR_MANUAL_COPY_LABEL);
         trackEvent('复制报错信息', { 复制结果: '需手动复制' });
     };
@@ -194,6 +199,7 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
             isChunkError: false,
             autoReloading: false,
             offlineRecovery: false,
+            manualCopyText: null,
         });
         this.props.onCloseApp();
     };
@@ -203,19 +209,32 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
         window.location.reload();
     };
 
+    private renderManualCopy() {
+        if (!this.state.manualCopyText) return null;
+        return (
+            <textarea
+                readOnly
+                autoFocus
+                value={this.state.manualCopyText}
+                onFocus={e => e.currentTarget.select()}
+                className="w-full max-w-xs h-32 text-left text-xs text-slate-200 font-mono bg-black/30 p-3 rounded-2xl resize-none select-text"
+            />
+        );
+    }
+
     render() {
         if (!this.state.hasError) {
             return this.props.children;
         }
 
         const appName = this.currentAppName();
-        const safeErrorSummary = redactRelayTokensInText(formatUnknownError(this.state.error, 'Unknown Error'));
+        const safeErrorSummary = redactRelayTokensInText(formatUnknownError(this.state.error, '未知错误'));
 
         if (this.state.isChunkError) {
             return (
                 <div className="relative isolate z-[120] w-full h-full flex flex-col items-center justify-center bg-slate-900/95 text-white p-6 text-center space-y-4 pointer-events-auto" data-statusbar-tone="light">
                     <img
-                        src="https://cdnjs.cloudflare.com/ajax/libs/twemoji/14.0.2/72x72/1f635.png"
+                        src={twemojiUrl('1f635')}
                         alt="error"
                         className="w-10 h-10"
                     />
@@ -256,6 +275,7 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
                             >
                                 {this.state.copyLabel}
                             </button>
+                            {this.renderManualCopy()}
                             <button
                                 type="button"
                                 onClick={this.handleClose}
@@ -272,7 +292,7 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
         return (
             <div className="relative isolate z-[120] w-full h-full flex flex-col items-center justify-center bg-slate-900/95 text-white p-6 text-center space-y-4 pointer-events-auto" data-statusbar-tone="light">
                 <img
-                    src="https://cdnjs.cloudflare.com/ajax/libs/twemoji/14.0.2/72x72/1f635.png"
+                    src={twemojiUrl('1f635')}
                     alt="error"
                     className="w-10 h-10"
                 />
@@ -288,6 +308,7 @@ class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundary
                     >
                         {this.state.copyLabel}
                     </button>
+                    {this.renderManualCopy()}
                     <button
                         type="button"
                         onClick={this.handleClose}

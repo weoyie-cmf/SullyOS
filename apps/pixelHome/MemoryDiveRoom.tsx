@@ -12,7 +12,7 @@
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import type { MemoryRoom } from '../../utils/memoryPalace/types';
-import type { PixelHomeState, PixelRoomLayout, PixelAsset } from './types';
+import type { PixelRoomLayout, PixelAsset } from './types';
 import { decodeColorField } from './types';
 import { ROOM_SIZES, ROOM_SLOTS } from './roomTemplates';
 import TokenImg from '../../components/os/TokenImg';
@@ -328,7 +328,7 @@ const SpritePerson: React.FC<{
       </div>
       {/* 标签 */}
       <div className="absolute left-1/2 -translate-x-1/2 -bottom-4">
-        <span className={`text-[8px] px-1 rounded-sm text-white/90 whitespace-nowrap ${labelColor}`}>
+        <span className={`text-[10px] px-1 rounded-sm text-white/90 whitespace-nowrap ${labelColor}`}>
           {label}
         </span>
       </div>

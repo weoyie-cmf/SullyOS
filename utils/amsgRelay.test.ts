@@ -16,6 +16,9 @@ vi.mock('./deploymentSource', async (importOriginal) => ({
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AMSG_RELAY_BASE, canRelayWorkerUrl, checkRelayDeployment, isRelayActive, relayCfApiUrl, relayDeployAssetUrl, relayUsageUrl, resolveWorkerFetchBase } from './amsgRelay';
+import { SUBMIT_ORIGINS } from '../worker/app-review/src/submit';
+import { CUSTOM_APP_API_VERSION } from './customApps/limits';
+import { CUSTOM_APP_REVIEW_SCOPE } from './customApps/review';
 import { OFFICIAL_HOSTS } from './deploymentSource';
 
 beforeAll(async () => { await checkRelayDeployment(); });
@@ -135,17 +138,40 @@ describe('备份不带中转令牌', () => {
     const { ActiveMsgStore, exportAmsg2GlobalConfig } = await import('./activeMsgStore');
     const token = 'a'.repeat(43);
     const spy = vi.spyOn(ActiveMsgStore, 'getGlobalConfig').mockResolvedValue({
-      userId: 'u', workerUrl: 'https://x.y.workers.dev', useRelay: true, relayToken: token,
+      userId: 'u', workerUrl: 'https://x.y.workers.dev', useRelay: true, relayToken: token, relayFeatures: { music: true }, relayConsentVersion: 1,
     } as Awaited<ReturnType<typeof ActiveMsgStore.getGlobalConfig>>);
     try {
       const shared = await exportAmsg2GlobalConfig();
       expect(shared?.relayToken).toBeUndefined();
+      // 读过提醒的记录也不能带，否则导入别人的备份会跳过打开前的提醒
+      expect(shared?.relayFeatures).toBeUndefined();
+      expect(shared?.relayConsentVersion).toBeUndefined();
       expect(shared?.useRelay).toBeUndefined();
       const own = await exportAmsg2GlobalConfig({ includeBackendConnection: true });
       expect(own?.relayToken).toBe(token);
+      expect(own?.relayFeatures).toEqual({ music: true });
       expect(own?.useRelay).toBe(true);
     } finally {
       spy.mockRestore();
+    }
+  });
+});
+
+describe('恢复带后端连接的备份', () => {
+  it('其他功能走中转和读过提醒的记录以本机为准，不被备份打开', async () => {
+    const { vi } = await import('vitest');
+    const { ActiveMsgStore, importAmsg2GlobalConfig } = await import('./activeMsgStore');
+    const save = vi.spyOn(ActiveMsgStore, 'saveGlobalConfig').mockResolvedValue({} as never);
+    try {
+      await importAmsg2GlobalConfig({
+        userId: 'u', workerUrl: 'https://x.y.workers.dev', useRelay: true, relayToken: 'a'.repeat(43), relayFeatures: { music: true }, relayConsentVersion: 1,
+      }, { allowBackendConnection: true });
+      const restored = save.mock.calls[0][0];
+      expect(restored.useRelay).toBe(true);
+      expect(restored).not.toHaveProperty('relayFeatures');
+      expect(restored).not.toHaveProperty('relayConsentVersion');
+    } finally {
+      save.mockRestore();
     }
   });
 });
@@ -168,5 +194,22 @@ describe('只有官方渠道能用官方中转', () => {
     const origins = read('infra/amsg-relay/relay.py').match(/^ALLOWED_ORIGINS = \{([^}]+)\}/m)?.[1] ?? '';
     const listed = [...origins.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
     expect(listed).toEqual([...[...OFFICIAL_HOSTS].map((host) => `https://${host}`), 'https://localhost', 'capacitor://localhost'].sort());
+  });
+
+  it('机器人能从 limits.ts 读到正式版的接口版本：文件位置和常量写法与 relay.py 里写的一致', () => {
+    const relay = read('infra/amsg-relay/relay.py');
+    const path = relay.match(/^STABLE_API_URL = "https:\/\/raw\.githubusercontent\.com\/qegj567-cloud\/SullyOS\/master\/(.+)"$/m)?.[1];
+    const pattern = relay.match(/^STABLE_API_RE = re\.compile\(r"(.+)", re\.M\)$/m)?.[1];
+    expect(path && pattern).toBeTruthy();
+    expect(Number(read(path!).match(new RegExp(pattern!, 'm'))?.[1])).toBe(CUSTOM_APP_API_VERSION);
+  });
+
+  it('Discord 送审面板和应用里写的审核范围是同一句', () => {
+    expect(read('infra/amsg-relay/relay.py')).toContain(CUSTOM_APP_REVIEW_SCOPE);
+  });
+
+  it('应用内送审两边放行的来源一致，都不含 iOS 包', () => {
+    expect([...SUBMIT_ORIGINS].sort()).toEqual([...[...OFFICIAL_HOSTS].map((host) => `https://${host}`), 'https://localhost'].sort());
+    expect(read('infra/amsg-relay/relay.py')).toMatch(/^APPS_BLOCKED_ORIGINS = \{"capacitor:\/\/localhost"\}$/m);
   });
 });

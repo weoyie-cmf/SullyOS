@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { settleTurns } from './testSettle';
 import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {describe,it,expect,vi} from 'vitest';
@@ -17,7 +18,7 @@ import MeetingAppearanceControl from '../components/date/MeetingAppearanceContro
 import {OSPreviewProvider} from '../context/OSContext';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 async function waitForUi(ready:()=>boolean){
- for(let attempt=0;attempt<50&&!ready();attempt++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,20));});
+ for(let attempt=0;attempt<50&&!ready();attempt++)await act(async()=>{await settleTurns(20);});
  expect(ready()).toBe(true);
 }
 
@@ -45,9 +46,9 @@ describe('reading appearance cloud handoff',()=>{
    await act(async()=>root.render(React.createElement(OSPreviewProvider,{value:os},React.createElement(BeautyShareChannel,{presets:[],onExport:os.exportAppearancePreset,onImport:os.importAppearancePreset,onBusyChange:()=>{},initialCategory:'story',initialMaker:'story'}))));
    await act(async()=>button('保存并投稿云端').click());
    await waitForUi(()=>!!host.querySelector('.beauty-preset-source')?.textContent?.includes('我的剧情界面'));
-   await waitForUi(()=>button('就是这份，继续')?.disabled===false);
-   expect(host.textContent).toContain('这一步只确认作品，还不会上传');
-   await act(async()=>button('就是这份，继续').click());
+   await waitForUi(()=>button('确认并继续')?.disabled===false);
+   expect(host.textContent).toContain('此步骤仅确认作品，不会上传');
+   await act(async()=>button('确认并继续').click());
    expect(host.querySelector('.beauty-confirmed-work')?.textContent).toContain('我的剧情界面');
    expect(host.textContent).toContain('署名与规范');
    expect(network).not.toHaveBeenCalled();
@@ -59,7 +60,7 @@ describe('reading appearance cloud handoff',()=>{
   const preset=makeWorkshopPreset(maker);preset.name='投稿书页';preset.parts[maker]={preset:'night',customCss:'.meeting-reading { --meeting-ink: pink; }'};
   const onShareSaved=vi.fn(async(value:string)=>{id=value;expect((await readLibraryDecorations()).find(item=>item._libraryId===id)?.parts).toEqual(preset.parts);});
   try{
-   await act(async()=>root.render(React.createElement(DecorationDraftEditor,{preset,origin:{kind:'self'},theme:{} as any,sources:[],maker,onSaved,onApply,onShareSaved,onOpenWorkshop:()=>{},onClose:()=>{}})));
+   await act(async()=>root.render(React.createElement(DecorationDraftEditor,{preset,origin:{kind:'self'},theme:{} as any,sources:[],maker,onSaved,onApply,onShareSaved,onClose:()=>{}})));
    const button=Array.from(document.querySelectorAll('button')).find(item=>item.textContent==='保存并投稿云端')!;
    expect(button.disabled).toBe(false);
    await act(async()=>button.click());
@@ -75,7 +76,7 @@ describe('reading appearance cloud handoff',()=>{
  it('keeps cloud sharing unavailable when the author forbids redistribution',async()=>{
   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);const onShareSaved=vi.fn();
   try{
-   await act(async()=>root.render(React.createElement(DecorationDraftEditor,{preset:makeWorkshopPreset('story'),origin:{kind:'imported',allowRemix:true,allowRedistribute:false},theme:{} as any,sources:[],maker:'story',onSaved:()=>{},onShareSaved,onOpenWorkshop:()=>{},onClose:()=>{}})));
+   await act(async()=>root.render(React.createElement(DecorationDraftEditor,{preset:makeWorkshopPreset('story'),origin:{kind:'imported',allowRemix:true,allowRedistribute:false},theme:{} as any,sources:[],maker:'story',onSaved:()=>{},onShareSaved,onClose:()=>{}})));
    const button=Array.from(document.querySelectorAll('button')).find(item=>item.textContent==='保存并投稿云端')!;
    expect(button.disabled).toBe(true);await act(async()=>button.click());expect(onShareSaved).not.toHaveBeenCalled();
   }finally{await act(async()=>root.unmount());host.remove();}

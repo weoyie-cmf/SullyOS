@@ -507,18 +507,6 @@ export const resolveWorldbookEntries = (
     .filter(entry => entry.content.trim())
     .sort((a, b) => a.order - b.order);
 
-/**
- * 只取「聊天记录指定深度」的条目，交给 injectWorldbookDepthEntries 插进对话。
- * 兼容旧调用方；新 App 使用 ContextBuilder 的完整消息入口，不自行解析或插入世界书。
- */
-export const resolveWorldbookDepthEntries = (
-    books: WorldbookLike[] = [],
-    messages: WorldbookScanMessage[] = [],
-    charName = '',
-    userName = '',
-): ResolvedWorldbookEntry[] => resolveWorldbookEntries(books, messages, charName, userName)
-    .filter(entry => entry.position === 4);
-
 export const splitWorldbookSections = (entries: ResolvedWorldbookEntry[]): WorldbookSystemSections => ({
     beforeCharacter: entries.filter(entry => entry.position === 0),
     afterCharacter: entries.filter(entry => entry.position === 1),
@@ -651,7 +639,7 @@ export const parseStandardWorldbook = (
     const parsed = JSON.parse(rawText);
     const { native, entries } = readWorldbookEntries(parsed);
     if (!entries || typeof entries !== 'object') {
-        throw new Error('找不到世界书条目，请选择糯米机或酒馆导出的世界书文件');
+        throw new Error('未找到世界书条目，请选择糯米机或酒馆导出的世界书文件');
     }
     const rawEntries = Object.values(entries);
 
@@ -689,6 +677,6 @@ export const parseStandardWorldbook = (
         }];
     });
 
-    if (books.length === 0) throw new Error('世界书里没有可导入的有效条目');
+    if (books.length === 0) throw new Error('世界书中没有可导入的有效条目');
     return books;
 };

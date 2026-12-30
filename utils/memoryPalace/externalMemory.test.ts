@@ -18,12 +18,12 @@ import {
 describe('外部记忆搬家', () => {
     it('最多接收 5 万字，并优先按换行分批且不丢正文', () => {
         const paragraphs = [
-            '甲'.repeat(7_000),
-            '乙'.repeat(7_000),
-            '丙'.repeat(7_000),
+            '甲'.repeat(2_000),
+            '乙'.repeat(2_000),
+            '丙'.repeat(2_000),
         ];
         const source = paragraphs.join('\n');
-        const chunks = splitExternalMemoryText(source, 10_000);
+        const chunks = splitExternalMemoryText(source);
 
         expect(chunks).toEqual(paragraphs);
         expect(chunks.join('\n')).toBe(source);
@@ -95,7 +95,10 @@ describe('外部记忆搬家', () => {
             valence: 0,
             arousal: 0,
             tags: [],
-        }])).toThrow(/room/);
+        }])).toThrow(expect.objectContaining({
+            message: '第 1 条的房间有误',
+            cause: expect.stringContaining('room'),
+        }));
         expect(() => assertExternalMemorySchema([{
             date: null,
             content: '正文',
@@ -103,7 +106,18 @@ describe('外部记忆搬家', () => {
             importance: 7,
             mood: 'neutral',
             tags: [],
-        }])).toThrow(/valence/);
+        }])).toThrow(expect.objectContaining({
+            message: '第 1 条的情绪数值有误',
+            cause: expect.stringContaining('valence'),
+        }));
+        const valid = { date: null, content: '正文', room: 'living_room', importance: 7, mood: 'neutral', valence: 0, arousal: 0, tags: [] };
+        for (const [broken, message] of [
+            [{ date: '去年春天' }, '第 1 条的日期有误'],
+            [{ content: '' }, '第 1 条的内容有误'],
+            [{ importance: 11 }, '第 1 条的重要性有误'],
+            [{ mood: '不存在' }, '第 1 条的情绪有误'],
+            [{ tags: '外婆' }, '第 1 条的标签有误'],
+        ] as const) expect(() => assertExternalMemorySchema([{ ...valid, ...broken }])).toThrow(message);
     });
 
     it('清洗结果保留完整 content，并按日期与房间生成可向量化节点', () => {

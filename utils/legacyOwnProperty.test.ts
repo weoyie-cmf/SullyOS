@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { weatherForCharacter } from './characterWeather';
 import { importBeautyPreferences } from './beautyPreferencesBackup';
 import { importHome3DLocal } from './home3DBackup';
@@ -7,11 +7,8 @@ import { trackBeauty } from './beautyAnalytics';
 import { trackEvent } from './analytics';
 
 vi.mock('./analytics', () => ({ trackEvent: vi.fn() }));
-afterEach(() => vi.restoreAllMocks());
 
-it('旧内核缺少 Object.hasOwn 时，回复上下文、美化与备份仍可用且不接受原型字段', () => {
-    vi.spyOn(Object, 'hasOwn');
-    Object.defineProperty(Object, 'hasOwn', { value: undefined, configurable: true, writable: true });
+it('回复上下文、美化与备份只认对象自己的字段，不接受原型字段', () => {
     const cities = Object.assign(Object.create({ inherited: '不应使用' }), { actor: '上海', hasOwnProperty: '北京' });
     const config: {weatherCity?: string; weatherCities: Record<string, string>} = { weatherCities: cities };
     expect(weatherForCharacter(config, 'actor').weatherCity).toBe('上海');
@@ -26,6 +23,6 @@ it('旧内核缺少 Object.hasOwn 时，回复上下文、美化与备份仍可�
     expect(localStorage.getItem('sully-beauty-author-notice-v1')).toBeNull();
     importHome3DLocal({ 'sully-home3d-light-mode': 'auto' });
     expect(localStorage.getItem('sully-home3d-light-mode')).toBe('auto');
-    expect(describeD1LimitCode('D1_STORAGE_FULL')).toContain('云端数据库满了');
+    expect(describeD1LimitCode('D1_STORAGE_FULL')).toContain('云端数据库已满');
     expect(describeD1LimitCode('constructor')).toBe('');
 });

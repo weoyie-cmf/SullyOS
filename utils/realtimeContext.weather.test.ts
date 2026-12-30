@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
     RealtimeContextManager,
-    fetchOpenMeteoWeather,
     defaultRealtimeConfig,
     type RealtimeConfig,
 } from './realtimeContext';
+import { fetchOpenMeteoWeather } from './realtimeWorldCore';
 
 // 有 OWM key 时优先使用 OWM，免费源按用户偏好选择，默认 wttr.in。
 // Open-Meteo 路径 = geocoding（中文城市名 → 坐标）+ forecast（WMO code → 中文描述）。
@@ -81,7 +81,7 @@ describe('fetchOpenMeteoWeather', () => {
 
     it('城市找不到时抛错', async () => {
         global.fetch = vi.fn().mockResolvedValue(jsonResponse({ results: [] }));
-        await expect(fetchOpenMeteoWeather('不存在的地方')).rejects.toThrow('找不到城市');
+        await expect(fetchOpenMeteoWeather('不存在的地方')).rejects.toThrow('未找到城市');
     });
 
     it('未知 WMO code 描述兜底为「未知」', async () => {

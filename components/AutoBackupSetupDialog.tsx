@@ -19,14 +19,14 @@ const AutoBackupSetupDialog: React.FC<{ onConfirm: (settings: AutoBackupSettings
             <div className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl overflow-hidden animate-slide-up">
                 <div className="px-6 pt-6 pb-2 text-center">
                     <h2 id="auto-backup-setup-title" className="text-lg font-bold text-slate-800">自动备份</h2>
-                    <p className="text-[11px] text-slate-400 mt-1">{AUTO_BACKUP_LOCATION_TEXT}</p>
+                    <p className="text-xs text-slate-500 mt-1">{AUTO_BACKUP_LOCATION_TEXT}</p>
                 </div>
                 <div className="px-6 py-4">
                     <AutoBackupOptions value={settings} onChange={patch => setSettings(prev => ({ ...prev, ...patch }))} />
                 </div>
                 <div className="px-6 pb-6 pt-1">
                     <button type="button" onClick={() => onConfirm(settings)}
-                        className="w-full py-3 bg-primary text-white font-bold rounded-2xl active:scale-95 transition-transform text-sm">
+                        className="w-full py-3 bg-primary-fill text-on-primary font-bold rounded-2xl active:scale-95 transition-transform text-sm">
                         完成
                     </button>
                 </div>

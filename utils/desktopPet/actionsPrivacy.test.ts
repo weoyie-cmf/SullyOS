@@ -4,6 +4,16 @@ import {trackEvent} from '../analytics';
 
 vi.mock('../analytics',()=>({trackEvent:vi.fn()}));
 
+it('色盘只记录打开与应用结果，不传色值或错误',()=>{
+    vi.mocked(trackEvent).mockClear();
+    const actions=['打开桌宠色盘','应用桌宠主题色','主题色写入失败'] as const;
+    actions.forEach(action=>petEvent(action));
+    petEvent('#19abce' as never);
+    petEvent('主题色写入失败：私人内容' as never);
+    expect(vi.mocked(trackEvent).mock.calls).toEqual(actions.map(动作=>['随行桌宠互动',{动作}]));
+    vi.mocked(trackEvent).mockClear();
+});
+
 it('随行衣柜只记固定结果，不记录搜索词、衣服、分类名称或目录',()=>{
     vi.mocked(trackEvent).mockClear();
     const actions=['打开随行衣柜','悬浮打开衣柜','衣柜读取失败','衣柜存整套','衣柜试穿成功','衣柜试穿失败','衣柜换装'] as const;
@@ -105,6 +115,9 @@ it('全局 Roll 只记录随机造型的成功或失败，拒绝角色名、素�
 
 it('造型室组合仅统计套用范围，丢弃素材名、颜色、预设编号和未知消息',()=>{
     vi.mocked(trackEvent).mockClear();
+    recordStudioAction('pick-part-color',{x:10,y:24});
+    recordStudioAction('set-gradient-color','#123456');
+    recordStudioAction('pick-part-color:部件名称');
     recordStudioAction('preset-hair','私人素材.svg');
     recordStudioAction('preset-front','#ff7621');
     recordStudioAction('preset-back','back2_03');
@@ -114,6 +127,8 @@ it('造型室组合仅统计套用范围，丢弃素材名、颜色、预设编�
     recordStudioAction(['preset-front']);
     recordStudioAction('constructor');
     expect(vi.mocked(trackEvent).mock.calls).toEqual([
+        ['随行桌宠互动',{动作:'从部件吸色'}],
+        ['随行桌宠互动',{动作:'自定发片渐变色'}],
         ['随行桌宠互动',{动作:'套用整套发型'}],
         ['随行桌宠互动',{动作:'套用前发组合'}],
         ['随行桌宠互动',{动作:'套用后发组合'}],

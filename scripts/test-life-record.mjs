@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.TIME_CONTRACT_URL || 'http://127.0.0.1:5198';
+// 验收页不是完整应用，键盘弹出时原生弹窗的公共规则从 index.html 取
+const keyboardRule = readFileSync('index.html', 'utf8').match(/body\.ios-keyboard-open dialog:modal \{[^}]*\}/)[0];
 const browser = await chromium.launch({channel: process.env.BROWSER_CHANNEL || 'msedge'});
 try {
     const page = await browser.newPage({viewport:{width:320,height:800}, serviceWorkers:'block'});
@@ -152,9 +155,10 @@ try {
     await edit.getByRole('group',{name:'第二餐餐次'}).getByRole('button',{name:'午餐'}).click();
     await edit.getByLabel('第二餐内容').fill('午餐鸡腿饭');
     const visibleHeight = await page.evaluate(() => window.innerHeight);
+    await page.addStyleTag({ content: keyboardRule });
     await page.evaluate(() => {
         document.documentElement.style.setProperty('--visual-viewport-height','330px');
-        document.documentElement.style.setProperty('--keyboard-inset', (innerHeight - 330) + 'px');
+        document.body.classList.add('ios-keyboard-open');
     });
     await page.waitForFunction(() => {
         const box=document.querySelector('dialog textarea[name=secondtext]').getBoundingClientRect();
@@ -163,7 +167,7 @@ try {
     });
     await page.evaluate(height => {
         document.documentElement.style.setProperty('--visual-viewport-height',height+'px');
-        document.documentElement.style.setProperty('--keyboard-inset','0px');
+        document.body.classList.remove('ios-keyboard-open');
     },visibleHeight);
     await edit.getByLabel('拆成两餐').uncheck();
     await edit.getByLabel('拆成两餐').check();
@@ -189,7 +193,7 @@ try {
     await run.click();
     await page.getByText('本周 2/7 次',{exact:true}).waitFor();
     await button('识图导入 ›').click();
-    await page.getByText('没有截图？直接手动填步数与消耗').click();
+    await page.getByText('没有截图？可手动填写步数与消耗').click();
     await page.getByPlaceholder('如 320').fill('240');
     assert(await page.getByRole('checkbox',{name:/计入周目标/}).isChecked());
     await button('确认记入生活手札').click();

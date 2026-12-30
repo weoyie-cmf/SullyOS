@@ -31,8 +31,8 @@ const GLOW_CSS = `
 @media (prefers-reduced-motion: reduce) { .canary-glow-band { animation: none; opacity: 0.6; } }
 `;
 
-/** 各国叫法在屏幕上的横向位置和出场错开，取一半就够热闹。 */
-const RISING_HELLOS = CANARY_NAMES.slice(0, 8).map((text, index) => ({
+/** 各国叫法在屏幕上的横向位置和出场错开。 */
+const RISING_HELLOS = CANARY_NAMES.map((text, index) => ({
     text,
     left: `${8 + ((index * 37) % 84)}%`,
     delay: `${(index * 0.33).toFixed(2)}s`,
@@ -103,7 +103,7 @@ const CanaryChannelControl: React.FC<{ unlocked: boolean }> = ({ unlocked }) => 
     const leave = async () => {
         const confirmed = await requestConfirm({
             title: '回到正式版',
-            message: '会切回正式版并刷新页面。开着主动消息 2.0 的话，Worker 也会一起换回正式版。',
+            message: '将切换回正式版并刷新页面。如已开启主动消息 2.0，Worker 也会一并切换回正式版。',
             confirmText: '回到正式版',
             variant: 'info',
         });
@@ -121,7 +121,7 @@ const CanaryChannelControl: React.FC<{ unlocked: boolean }> = ({ unlocked }) => 
             setLeaveStage(null);
             setBusy(false);
             skipWait.current = null;
-            setNote('没能打开正式版，请再点一次「正式版」。');
+            setNote('无法打开正式版，请再次点击「正式版」。');
         }
     };
 
@@ -133,7 +133,7 @@ const CanaryChannelControl: React.FC<{ unlocked: boolean }> = ({ unlocked }) => 
             if (blocker) { setNote(blocker); return; }
             const confirmed = await requestConfirm({
                 title: '加入 canary',
-                message: 'canary 类似测试版。通常情况下加入不会导致数据损坏，但仍然推荐勤备份。此版本能给我们对新功能的开发带来更宝贵的真实测试反馈。开着主动消息 2.0 的话，Worker 会先换成 canary 版本。',
+                message: 'canary 类似测试版。通常情况下加入不会导致数据损坏，但仍建议经常备份。此版本的真实使用反馈有助于新功能的开发。如已开启主动消息 2.0，Worker 会先切换至 canary 版本。',
                 confirmText: '加入',
                 variant: 'warning',
                 confirmDelaySeconds: 3,
@@ -162,23 +162,24 @@ const CanaryChannelControl: React.FC<{ unlocked: boolean }> = ({ unlocked }) => 
                 aria-selected={active}
                 disabled={busy}
                 onClick={active ? undefined : channel === 'canary' ? join : leave}
-                className={`relative z-10 flex items-center justify-center gap-1.5 rounded-full transition-colors disabled:opacity-60 ${active ? 'text-slate-800' : 'text-slate-400'}`}
+                className={`relative z-10 flex items-center justify-center gap-1.5 rounded-lg transition-colors disabled:opacity-60 ${active ? (inCanary ? 'text-slate-800' : 'text-on-primary') : 'text-slate-600'}`}
             >
                 {label}
             </button>
         );
     };
 
+    // 轨道和选中块与 components/os/SegmentedControl 同一套样子；canary 一侧保留自己的黄色、小鸟动画和滑块滑动，是这个开关的特色
     return (
         <div className="flex flex-col items-center gap-2 pt-1">
-            <div role="tablist" aria-label="版本通道" aria-busy={busy} className="relative grid grid-cols-2 w-60 h-10 p-1 rounded-full bg-slate-200/70 text-sm font-medium">
+            <div role="tablist" aria-label="版本通道" aria-busy={busy} className="relative grid grid-cols-2 w-64 h-11 p-1 rounded-xl bg-slate-50 border border-slate-200 text-[13px] font-semibold">
                 <span
                     aria-hidden
-                    className="absolute top-1 bottom-1 left-1 rounded-full shadow-sm transition-all duration-300"
+                    className="absolute top-1 bottom-1 left-1 rounded-lg shadow-sm transition-all duration-300"
                     style={{
                         width: 'calc(50% - 4px)',
                         transform: inCanary ? 'translateX(100%)' : 'none',
-                        background: inCanary ? CANARY_YELLOW : '#fff',
+                        background: inCanary ? CANARY_YELLOW : 'var(--primary-fill)',
                     }}
                 />
                 {tab('stable', leaveStage ? <>
@@ -191,7 +192,7 @@ const CanaryChannelControl: React.FC<{ unlocked: boolean }> = ({ unlocked }) => 
                 </>)}
             </div>
             {inCanary && (
-                <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                <div className="flex items-center gap-2 text-xs text-slate-500">
                     <span>右下角显示 canary 黄点</span>
                     <Switch size="sm" aria-label="右下角显示 canary 黄点" checked={!dotHidden} onChange={next => {
                         writeCanaryDotHidden(!next);
@@ -201,13 +202,13 @@ const CanaryChannelControl: React.FC<{ unlocked: boolean }> = ({ unlocked }) => 
             )}
             <div role="status" aria-live="polite" aria-atomic="true" className="max-w-xs text-center text-sm text-slate-700 dark:text-slate-200">
                 {leaveStage && <>
-                    {leaveStage === 'worker' ? '正在等主动消息 2.0 的 Worker 切回正式版…'
-                        : leaveStage === 'opening' ? '正在打开正式版…' : '正在准备切回正式版…'}
-                    {waiting && slow && <p>你可以继续等，也可以先回正式版，稍后再检查后台。</p>}
+                    {leaveStage === 'worker' ? '正在等待主动消息 2.0 的 Worker 切换回正式版…'
+                        : leaveStage === 'opening' ? '正在打开正式版…' : '正在准备切换回正式版…'}
+                    {waiting && slow && <p>可以继续等待，也可以先返回正式版，稍后再检查后台。</p>}
                 </>}
                 {note}
             </div>
-            {waiting && slow && <button type="button" className="min-h-12 rounded-lg px-4 text-sm font-medium underline" onClick={() => skipWait.current?.abort()}>先回正式版</button>}
+            {waiting && slow && <button type="button" className="min-h-12 rounded-lg px-4 text-sm font-medium underline" onClick={() => skipWait.current?.abort()}>先返回正式版</button>}
             {glowing && <CanaryJoinGlow />}
             {leaveStage && <CanaryLeaveFlight />}
             {confirmDialog}

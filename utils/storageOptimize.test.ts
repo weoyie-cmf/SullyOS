@@ -131,7 +131,7 @@ describe('一键优化读取大记录', () => {
         const text = describeOptimizeResult(result);
         expect(text).toContain('1 条本地记录');
         expect(text).toContain('跳过合并');
-        expect(text).not.toMatch(/private-note|IndexedDB|已是最省/);
+        expect(text).not.toMatch(/private-note|IndexedDB|暂无可优化的内容/);
         const retry = await optimizeResourceStorage();
         expect(retry).toMatchObject({ unreadableRows: 0, converted: 1 });
     });
@@ -197,7 +197,7 @@ describe('一键优化的中断留痕', () => {
         await stuck;
         // 停在写回壁纸这一行时去读，等同于此刻页面没了。
         const report = consumeTaskTrace(TRACE)!;
-        expect(report.title).toBe('上次一键优化没有完成');
+        expect(report.title).toBe('上次一键优化未完成');
         expect(report.detail).toMatch(/^停在：系统外观\n进度：1 项 \/ \d+ 项$/m);
         resume();
         await optimizing.finally(() => spy.mockRestore());
@@ -456,9 +456,8 @@ describe('优化资源存储（一次性批量迁移）', () => {
         for (const key of ['normal', 'shy']) expect(isBlobRef(c.dateSkinSets[0].sprites[key])).toBe(true);
     });
 
-    it('见面存档：currentSprite 整个删掉，情绪键先反查出来补上', async () => {
-        // 这个字段是历史残留（新存档只记 currentSpriteKey），存的是整张立绘的 base64 副本。
-        // 反查必须发生在立绘转令牌之前，否则值就对不上了。
+    it('见面存档：currentSprite 整个删掉', async () => {
+        // 这个字段是历史残留，存的是整张立绘的 base64 副本。
         await DB.saveCharacter({
             id: 'c-saved', name: '有存档的角色',
             sprites: { normal: TINY_PNG, happy: TINY_JPEG },
@@ -469,22 +468,7 @@ describe('优化资源存储（一次性批量迁移）', () => {
 
         const c: any = (await DB.getAllCharacters()).find(x => x.id === 'c-saved')!;
         expect(c.savedDateState.currentSprite).toBeUndefined();   // 空间归零
-        expect(c.savedDateState.currentSpriteKey).toBe('happy');  // 表情没丢
         expect(isBlobRef(c.sprites.happy)).toBe(true);
-    });
-
-    it('见面存档：已经记了情绪键的存档，不覆盖它', async () => {
-        await DB.saveCharacter({
-            id: 'c-saved2', name: '新存档',
-            sprites: { normal: TINY_PNG, happy: TINY_JPEG },
-            savedDateState: { currentSprite: TINY_JPEG, currentSpriteKey: 'normal', timestamp: 1 },
-        } as any);
-
-        await optimizeResourceStorage();
-
-        const c: any = (await DB.getAllCharacters()).find(x => x.id === 'c-saved2')!;
-        expect(c.savedDateState.currentSpriteKey).toBe('normal');
-        expect(c.savedDateState.currentSprite).toBeUndefined();
     });
 
     it('彼方 Q 版形象、查手机通讯录头像、活动卡片头像都转', async () => {
@@ -974,6 +958,52 @@ describe('优化资源存储（一次性批量迁移）', () => {
         expect(r.failed).toBe(0);
     });
 
+    it('转换角色图片期间别处写进角色的东西不被覆盖，期间被换掉的图不被改回令牌', async () => {
+        // 回归守卫：这一行开头读的角色在等图片转换时可能被别处写过（新记忆、改名、换头像）。
+        // 写回只能动「库里还是原图」的字段，不能拿开头那份整份存回去。
+        await DB.saveCharacter({ id: 'c1', name: '角色', avatar: TINY_PNG, videoCallBackground: TINY_JPEG, memories: [] } as any);
+        const realPut = blobStore.put.bind(blobStore);
+        vi.spyOn(blobStore, 'put').mockImplementationOnce(async (...args: Parameters<typeof blobStore.put>) => {
+            const fresh = (await DB.getAllCharacters()).find(x => x.id === 'c1')!;
+            await DB.saveCharacter({ ...fresh, name: '期间改的名字', avatar: '🐶', memories: [{ id: 'm-new', date: '2026-12-18', summary: '期间写入的记忆', mood: 'happy' }] } as any);
+            return realPut(...args);
+        });
+
+        const r = await optimizeResourceStorage();
+
+        const c = (await DB.getAllCharacters()).find(x => x.id === 'c1') as any;
+        expect(c.name).toBe('期间改的名字');
+        expect(c.memories.map((m: any) => m.id)).toEqual(['m-new']);
+        expect(c.avatar).toBe('🐶');
+        expect(isBlobRef(c.videoCallBackground)).toBe(true);
+        expect(r.charactersUpdated).toBe(1);
+        // 被换掉的头像没落库：不算转换、不算省下，它那份新 Blob 也不算新建
+        expect(r.converted).toBe(1);
+        expect(r.uniqueBlobs).toBe(1);
+        expect(r.bytesBefore).toBe(TINY_JPEG.length);
+        expect(r.bytesAfter).toBe(dataUrlToBlob(TINY_JPEG).size);
+        expect(r.failed).toBe(0);
+    });
+
+    it('转换角色图片期间角色被删：一处都没落，不复活角色，也不报转换和省下的量', async () => {
+        await DB.saveCharacter({ id: 'c1', name: '角色', avatar: TINY_PNG, videoCallBackground: TINY_JPEG } as any);
+        const realPut = blobStore.put.bind(blobStore);
+        vi.spyOn(blobStore, 'put').mockImplementationOnce(async (...args: Parameters<typeof blobStore.put>) => {
+            await DB.deleteCharacter('c1');
+            return realPut(...args);
+        });
+
+        const r = await optimizeResourceStorage();
+
+        expect((await DB.getAllCharacters()).find(x => x.id === 'c1')).toBeUndefined();
+        expect(r.charactersUpdated).toBe(0);
+        expect(r.converted).toBe(0);
+        expect(r.uniqueBlobs).toBe(0);
+        expect(r.bytesBefore).toBe(0);
+        expect(r.bytesAfter).toBe(0);
+        expect(r.failed).toBe(0);
+    });
+
     it('角色头像与小屋图一趟遍历里一起转，互不影响', async () => {
         await DB.saveCharacter({
             id: 'c1', name: '角色', avatar: TINY_PNG,
@@ -1431,7 +1461,7 @@ describe('孤儿图片回收（一键优化的第一步）', () => {
         await DB.saveAsset('wallpaper', TINY_PNG);
         pretendPages('this-page', 'another-tab');
         const r = await optimizeResourceStorage();
-        expect(r.orphanGcSkipped).toMatch(/别的标签页/);
+        expect(r.orphanGcSkipped).toMatch(/其他标签页或窗口仍处于打开状态/);
         expect(orphanGcOutcomeLabel(r)).toBe('没执行');
         expect(r.converted).toBe(1);
         expect(await alive('img_orphan_old')).toBe(true);
@@ -1442,7 +1472,7 @@ describe('孤儿图片回收（一键优化的第一步）', () => {
         await DB.saveAsset('wallpaper', TINY_PNG);
         pretendPages();
         const r = await optimizeResourceStorage();
-        expect(r.orphanGcSkipped).toMatch(/没法确认/);
+        expect(r.orphanGcSkipped).toMatch(/无法确认/);
         expect(r.converted).toBe(1);
         expect(await alive('img_orphan_old')).toBe(true);
     });
@@ -1451,7 +1481,7 @@ describe('孤儿图片回收（一键优化的第一步）', () => {
         await put('img_orphan_old', TINY_JPEG);
         await put('img_orphan_old_2', TINY_GIF);
         const totals: number[] = [];
-        await optimizeResourceStorage(p => { if (p.label === '清理没人用的图片') totals.push(p.total); });
+        await optimizeResourceStorage(p => { if (p.label === '清理未使用的图片') totals.push(p.total); });
         expect(totals).toEqual([0, 2]);
     });
 
@@ -1467,7 +1497,7 @@ describe('孤儿图片回收（一键优化的第一步）', () => {
         });
         try {
             const r = await optimizeResourceStorage();
-            expect(r.orphanGcSkipped).toMatch(/一张都没删/);
+            expect(r.orphanGcSkipped).toMatch(/未删除任何图片/);
             expect(r.converted).toBe(1);
             expect(await alive('img_orphan_old')).toBe(true);
         } finally {
@@ -1823,7 +1853,7 @@ describe('气泡主题导出：分享文件里不能留令牌', () => {
         const copyName = resolved![1];
         // 二、解析的不是库里那份（resolveBlobRefsDeep 原地改对象，喂 theme 等于把用户的主题改空）
         expect(copyName).not.toBe('theme');
-        expect(body).toMatch(new RegExp(`const ${copyName} = cloneTheme\\(`));
+        expect(body).toMatch(new RegExp(`const ${copyName} = structuredClone\\(`));
         // 三、序列化进文件的是解析过的那份，不是原始入参
         expect(body).toMatch(new RegExp(`theme:\\s*${copyName}\\b`));
         expect(body.indexOf('resolveBlobRefsDeep')).toBeLessThan(body.indexOf('JSON.stringify'));
@@ -1842,45 +1872,45 @@ describe('气泡主题导出：分享文件里不能留令牌', () => {
 describe('头像上传：新存进去的就是令牌', () => {
     // 存量迁移只管库里已经躺着的那些。写端要是没接上，用户每传一张新头像就又落一份 base64，
     // 一键优化跑完照样长回来，而界面上一点区别都看不出来。真渲染一遍这几个界面代价太大，
-    // 这里用源码锚：四个上传点里哪个漏了 migrateDataUrlToRef，这组就红。
+    // 这里用源码锚：四个上传点里哪个没存令牌、或没等写库结果就报成功，这组就红。
     const readSrc = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-    /** 截出某个 handler 的函数体（到最近的一处收尾 `};` 为止；各文件缩进不同，2/4 空格都认）。 */
+    /** 截出某个 handler 的函数体（到最近的一处收尾 `};` 或 `});` / `}, {` 为止；各文件缩进不同，2/4 空格都认）。 */
     function handlerBody(src: string, decl: string): string {
         const start = src.indexOf(decl);
         expect(start).toBeGreaterThan(-1);
-        const ends = ['\n  };', '\n    };'].map(m => src.indexOf(m, start)).filter(i => i > start);
+        const ends = ['\n  };', '\n    };', '\n  });', '\n    });', '\n    }, {'].map(m => src.indexOf(m, start)).filter(i => i > start);
         expect(ends.length).toBeGreaterThan(0);
         return src.slice(start, Math.min(...ends));
     }
 
     it('角色头像（角色资料页）', () => {
-        const body = handlerBody(readSrc('../apps/Character.tsx'), 'const handleFileChange');
-        expect(body).toMatch(/handleChange\('avatar', await migrateDataUrlToRef\(/);
-        expect(body).not.toMatch(/handleChange\('avatar', processedBase64\)/);
+        const body = handlerBody(readSrc('../apps/Character.tsx'), 'const avatarPicker');
+        expect(body).toMatch(/const \{ token: avatar \} = await putImageBlobDeduped\(blob\)/);
+        expect(body).toMatch(/await updateCharacter\(targetId, \{ avatar \}\)/);
     });
 
     it('我的整体头像（个人档案）', () => {
-        const body = handlerBody(readSrc('../apps/UserApp.tsx'), 'const handleAvatarChange');
-        expect(body).toMatch(/avatar: await migrateDataUrlToRef\(/);
-        expect(body).not.toMatch(/updateUserProfile\(\{ avatar: base64 \}\)/);
+        const body = handlerBody(readSrc('../apps/UserApp.tsx'), 'const avatarPicker');
+        expect(body).toMatch(/const \{ token: avatar \} = await putImageBlobDeduped\(blob\)/);
+        expect(body).toMatch(/await updateUserProfile\(\{ avatar \}\)/);
     });
 
     it('群头像（群聊设置）', () => {
-        const body = handlerBody(readSrc('../apps/GroupChat.tsx'), 'const handleGroupAvatarUpload');
-        expect(body).toMatch(/await migrateDataUrlToRef\(/);
-        // 内存那份和落库那份必须是同一个值，否则退出重进会读回令牌、当前界面还挂着 base64
-        expect(body).not.toMatch(/avatar: base64/);
+        const body = handlerBody(readSrc('../apps/GroupChat.tsx'), 'const groupAvatarPicker');
+        expect(body).toMatch(/const \{ token: avatar \} = await putImageBlobDeduped\(blob\)/);
+        // 内存那份和落库那份必须是同一个值，且只写给打开选图时的那个群
+        expect(body).toMatch(/await updateGroup\(targetId, \{ avatar \}\)/);
+        expect(body).toMatch(/prev\?\.id === targetId \? \{ \.\.\.prev, avatar \} : prev/);
     });
 
     it('分角色聊天头像：本地上传转令牌，图床外链那条路不碰', () => {
         const src = readSrc('../components/user/PerCharAvatarPicker.tsx');
-        const upload = handlerBody(src, 'const handleUpload');
-        expect(upload).toMatch(/setOverride\(editingId, await migrateDataUrlToRef\(/);
-        expect(upload).not.toMatch(/setOverride\(editingId, base64\)/);
+        const upload = handlerBody(src, 'const uploadPicker');
+        expect(upload).toMatch(/await setOverride\(targetId, \(await putImageBlobDeduped\(blob\)\)\.token\)/);
         // 外链只是个 http 地址，本机没有它的二进制，转不了也不该转
         const applyUrl = handlerBody(src, 'const applyUrl');
-        expect(applyUrl).not.toMatch(/migrateDataUrlToRef/);
+        expect(applyUrl).not.toMatch(/putImageBlob|migrateDataUrlToRef/);
     });
 });
 

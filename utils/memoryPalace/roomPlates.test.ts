@@ -1,14 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
-    mergePlateEntries,
-    violatesBedroomRule,
     formatRoomPlatesSection,
     pickMaterialLines,
-    parseSubmissionLine,
-    collectBootstrapLines,
+    collectBootstrapNodes,
     BOOTSTRAP_MAX_LINES_PER_ROOM,
 } from './roomPlates';
-import type { MemoryNode, PlateEntry, RoomPlate } from './types';
+import { mergePlateItems, parseSubmissionLine, violatesBedroomRule, type PlateLLMItem } from './roomPlateCore';
+import type { MemoryNode, PlateEntry, PlateRoom, RoomPlate } from './types';
 import { PLATE_ENTRY_CAPS, PLATE_ENTRY_HARD_MAX_CHARS } from './types';
 
 const NOW = 1_700_000_000_000;
@@ -17,10 +15,14 @@ function entry(id: string, text: string, over: Partial<PlateEntry> = {}): PlateE
     return { id, text, firstLearnedAt: NOW - 86400_000, updatedAt: NOW - 86400_000, sourceCount: 1, ...over };
 }
 
-describe('mergePlateEntries — 合并语义', () => {
+/** 模型看到的就是当前这几条，期间没有别的改动 */
+const merge = (room: PlateRoom, existing: PlateEntry[], items: Pick<PlateLLMItem, 'text' | 'basedOn' | 'tag'>[], now: number) =>
+    mergePlateItems(room, existing, items, { entryIds: existing.map(e => e.id), at: now }, now)!;
+
+describe('合并语义', () => {
     it('basedOn 引用旧条目：继承 id/firstLearnedAt，sourceCount+1', () => {
         const existing = [entry('pe_a', '父母离异，由外婆和母亲带大')];
-        const merged = mergePlateEntries('user_room', existing, [
+        const merged = merge('user_room', existing, [
             { text: '父母离异，由外婆和母亲带大；父亲再婚有妹妹后又离婚', basedOn: 'U0' },
         ], NOW);
         expect(merged).toHaveLength(1);
@@ -32,7 +34,7 @@ describe('mergePlateEntries — 合并语义', () => {
 
     it('basedOn 引用 + 文本未变：纯保留，updatedAt 不动', () => {
         const existing = [entry('pe_a', '目前不住家里，和男友同居')];
-        const merged = mergePlateEntries('user_room', existing, [
+        const merged = merge('user_room', existing, [
             { text: '目前不住家里，和男友同居', basedOn: 'U0' },
         ], NOW);
         expect(merged[0].updatedAt).toBe(NOW - 86400_000);
@@ -41,7 +43,7 @@ describe('mergePlateEntries — 合并语义', () => {
 
     it('旧条目未被输出即淘汰（容量压力语义）', () => {
         const existing = [entry('pe_a', '过时的事实'), entry('pe_b', '仍然成立的事实')];
-        const merged = mergePlateEntries('user_room', existing, [
+        const merged = merge('user_room', existing, [
             { text: '仍然成立的事实', basedOn: 'U1' },
         ], NOW);
         expect(merged).toHaveLength(1);
@@ -50,13 +52,13 @@ describe('mergePlateEntries — 合并语义', () => {
 
     it('LLM 忘标 basedOn 但文本完全相同：按原样保留而不是重开新条目', () => {
         const existing = [entry('pe_a', '养了两只猫')];
-        const merged = mergePlateEntries('user_room', existing, [{ text: '养了两只猫' }], NOW);
+        const merged = merge('user_room', existing, [{ text: '养了两只猫' }], NOW);
         expect(merged[0].id).toBe('pe_a');
         expect(merged[0].firstLearnedAt).toBe(NOW - 86400_000);
     });
 
     it('无 basedOn 且文本新 → 新条目，firstLearnedAt = now', () => {
-        const merged = mergePlateEntries('user_room', [], [{ text: '常提到朋友小美：大学室友' }], NOW);
+        const merged = merge('user_room', [], [{ text: '常提到朋友小美：大学室友' }], NOW);
         expect(merged).toHaveLength(1);
         expect(merged[0].firstLearnedAt).toBe(NOW);
         expect(merged[0].sourceCount).toBe(1);
@@ -65,23 +67,23 @@ describe('mergePlateEntries — 合并语义', () => {
     it('超过房间条目上限时裁剪', () => {
         const cap = PLATE_ENTRY_CAPS.study;
         const items = Array.from({ length: cap + 5 }, (_, i) => ({ text: `技能 ${i}` }));
-        const merged = mergePlateEntries('study', [], items, NOW);
+        const merged = merge('study', [], items, NOW);
         expect(merged).toHaveLength(cap);
     });
 
     it('超长条目截断到硬上限', () => {
-        const merged = mergePlateEntries('user_room', [], [{ text: 'x'.repeat(300) }], NOW);
+        const merged = merge('user_room', [], [{ text: 'x'.repeat(300) }], NOW);
         expect(merged[0].text.length).toBe(PLATE_ENTRY_HARD_MAX_CHARS);
     });
 
     it('空文本/纯空白条目丢弃', () => {
-        const merged = mergePlateEntries('user_room', [], [{ text: '   ' }, { text: '' }], NOW);
-        expect(merged).toHaveLength(0);
+        expect(merge('user_room', [], [{ text: '   ' }, { text: '' }, { text: '新事实' }], NOW)).toHaveLength(1);
+        expect(merge('user_room', [], [{ text: '   ' }, { text: '' }], NOW)).toBeNull(); // 一条能用的都没有：门牌不动
     });
 
     it('同一旧条目被 basedOn 引用两次：第二次按新条目处理，不重复消费', () => {
         const existing = [entry('pe_a', '旧事实')];
-        const merged = mergePlateEntries('user_room', existing, [
+        const merged = merge('user_room', existing, [
             { text: '改写一', basedOn: 'U0' },
             { text: '改写二', basedOn: 'U0' },
         ], NOW);
@@ -104,18 +106,23 @@ describe('卧室门牌 — 禁止给关系命名', () => {
         expect(violatesBedroomRule('TA会在深夜来找我说话，这成了我们的默契')).toBe(false);
     });
 
-    it('mergePlateEntries 对 bedroom 应用过滤，其他房间不受影响', () => {
+    it('合并时对 bedroom 应用过滤，其他房间不受影响', () => {
         const items = [{ text: '我们现在是恋人了' }, { text: 'TA难过时第一个找的是我' }];
-        const bedroom = mergePlateEntries('bedroom', [], items, NOW);
+        const bedroom = merge('bedroom', [], items, NOW);
         expect(bedroom).toHaveLength(1);
         expect(bedroom[0].text).toContain('第一个找的是我');
         // user_room 里"TA和男友的关系"是合法的用户事实，不适用卧室规则
-        const userRoom = mergePlateEntries('user_room', [], [{ text: '和男友同居，感情稳定' }], NOW);
+        const userRoom = merge('user_room', [], [{ text: '和男友同居，感情稳定' }], NOW);
         expect(userRoom).toHaveLength(1);
     });
 });
 
 describe('pickMaterialLines — 门牌原料挑选（recency 窗口 + 锚点）', () => {
+    it('「新增」按进库时刻算：消化之后才提取出来的旧对话也算，不受锚点名额限制', () => {
+        const nodes = Array.from({ length: 10 }, (_, i) => node(`n${i}`, { createdAt: SINCE - 1000 + i, addedAt: SINCE + 1000 }));
+        expect(pickMaterialLines(nodes, 'bedroom', SINCE)).toHaveLength(10);
+    });
+
     const SINCE = 1_700_000_000_000;
     function node(id: string, over: Partial<MemoryNode> = {}): MemoryNode {
         return {
@@ -165,7 +172,7 @@ describe('pickMaterialLines — 门牌原料挑选（recency 窗口 + 锚点）'
     });
 });
 
-describe('collectBootstrapLines — 历史回填原料（老用户补课）', () => {
+describe('collectBootstrapNodes —历史回填原料（老用户补课）', () => {
     const T0 = 1_600_000_000_000;
     function node(id: string, over: Partial<import('./types').MemoryNode> = {}): import('./types').MemoryNode {
         return {
@@ -182,18 +189,18 @@ describe('collectBootstrapLines — 历史回填原料（老用户补课）', ()
             node('old', { createdAt: T0 + 1000 }),
             node('mid', { createdAt: T0 + 5000 }),
         ];
-        const { lines, dropped } = collectBootstrapLines(nodes, 'user_room');
-        expect(lines).toEqual(['内容-old', '内容-mid', '内容-new']);
+        const { nodes: kept, dropped } = collectBootstrapNodes(nodes, 'user_room');
+        expect(kept.map(n => n.content)).toEqual(['内容-old', '内容-mid', '内容-new']);
         expect(dropped).toBe(0);
     });
 
     it('超上限丢最旧的，保留最新 N 条', () => {
         const nodes = Array.from({ length: BOOTSTRAP_MAX_LINES_PER_ROOM + 10 }, (_, i) =>
             node(`n_${i}`, { createdAt: T0 + i }));
-        const { lines, dropped } = collectBootstrapLines(nodes, 'user_room');
-        expect(lines).toHaveLength(BOOTSTRAP_MAX_LINES_PER_ROOM);
+        const { nodes: kept, dropped } = collectBootstrapNodes(nodes, 'user_room');
+        expect(kept).toHaveLength(BOOTSTRAP_MAX_LINES_PER_ROOM);
         expect(dropped).toBe(10);
-        expect(lines[0]).toBe('内容-n_10'); // 最旧的 10 条被丢
+        expect(kept[0].content).toBe('内容-n_10'); // 最旧的 10 条被丢
     });
 
     it('archived 与其他房间排除', () => {
@@ -202,7 +209,7 @@ describe('collectBootstrapLines — 历史回填原料（老用户补课）', ()
             node('b', { room: 'study' }),
             node('c'),
         ];
-        expect(collectBootstrapLines(nodes, 'user_room').lines).toEqual(['内容-c']);
+        expect(collectBootstrapNodes(nodes, 'user_room').nodes.map(n => n.content)).toEqual(['内容-c']);
     });
 });
 

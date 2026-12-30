@@ -106,8 +106,8 @@ it('home includes the same live task list and receipts as ChatApp, and acknowled
  expect(messages.at(-1)?.content).toContain('回到你自己');expect(mark).not.toHaveBeenCalled();
  const fetcher=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response('{"choices":[{"message":{"content":"{\\\"text\\\":\\\"好呀\\\"}"}}]}'));
  await generateHomeReply(args);expect(mark).toHaveBeenCalledWith(char.id,expected.expiredIds);
- mark.mockClear();fetcher.mockResolvedValue(new Response('',{status:503}));
- await expect(generateHomeReply(args)).rejects.toThrow('503');expect(mark).not.toHaveBeenCalled();
+ mark.mockClear();fetcher.mockResolvedValue(new Response('',{status:504}));
+ await expect(generateHomeReply(args)).rejects.toThrow('504');expect(mark).not.toHaveBeenCalled();
 });
 
 it('home retains SAR module state while using its own JSON output protocol',async()=>{
@@ -131,9 +131,10 @@ it.each([-1,0])('retains ChatApp music context when the active lyric index is %s
  const musicSnapshot:any={current:{id:1,name:'前奏中的歌曲',artists:'歌手'},playing:true,lyric:[{time:10,text:'第一句歌词'}],activeLyricIdx,listeningTogetherWith:[id],cfg:{}};
  const range=await loadCharacterContextRange(char);
  // Reference the existing ChatApp behavior, including the intro before the first lyric.
- const chat=await buildChatRequestPayload({ scene: 'chat.private',char,userProfile:user,groups:[],emojis:[],categories:[],historyMsgs:range.messages,contextLimit:range.messages.length,recallEntryPoint:'chat_app',
-  userListeningContext:{songName:musicSnapshot.current.name,artists:'歌手',lyricWindow:activeLyricIdx<0?[]:['第一句歌词'],activeIdx:activeLyricIdx},isListeningTogether:true,musicCfg:musicSnapshot.cfg});
+ const chat=await buildChatRequestPayload({ scene: 'chat.private',char,userProfile:user,groups:[],emojis:[],categories:[],historyMsgs:range.messages,contextLimit:range.messages.length,recallEntryPoint:'chat_app',musicSnapshot});
  const home=await buildHomeConversationPayload({char,user,api:{} as any,scene,records,signal:new AbortController().signal,context:{musicSnapshot}});
  expect(home.at(-1)!.content.replace(buildHomeScenePrompt(user,scene),'')).toBe(chat.fullMessages.at(-1)!.content.replace(`\n${ContextBuilder.buildMusicActionGuide(true)}\n`,''));
- expect(JSON.stringify(home)).toContain('前奏中的歌曲');
+ const homeTail=home.at(-1)!.content;
+ expect(homeTail).toContain('一起听《前奏中的歌曲》');
+ expect(homeTail.includes('>> 第一句歌词')).toBe(activeLyricIdx===0);
 });

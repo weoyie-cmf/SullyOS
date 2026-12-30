@@ -1,19 +1,15 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { NovemberNotice } from './NovemberUpdatePopups';
 import { trackEvent } from '../../utils/analytics';
+import { GAME_NIGHT_UPDATE_KEY } from '../../utils/novemberNotices';
+import { IS_IOS_PACKAGE, packageHas } from '../../utils/iosPackage';
 
 /** v3.18 (Game Night) 版本公告。前缀沿用 sullyos_update_，已读记号跨用户空间共用。 */
-export const GAME_NIGHT_UPDATE_KEY = 'sullyos_update_20261204_game_night_seen';
 const VERSION = { 版本: 'changelog-2026-12-04-game-night' };
 
 export function GameNightUpdatePopup({ onDone, onVisit }: { onDone: () => void; onVisit: () => void }) {
-    const shown = useRef(false);
-    useEffect(() => {
-        if (shown.current) return;
-        shown.current = true;
-        trackEvent('弹出版本更新提醒', VERSION);
-    }, []);
     return <NovemberNotice noticeKey={GAME_NIGHT_UPDATE_KEY} eyebrow="v3.18 · Game Night"
+        onShown={() => trackEvent('弹出版本更新提醒', VERSION)}
         title="群聊小游戏来了" visitLabel="去群聊玩"
         additionalPages={[{ title: '桌面可以自由摆了', body: <>
             <section>
@@ -22,7 +18,7 @@ export function GameNightUpdatePopup({ onDone, onVisit }: { onDone: () => void; 
             </section>
             <section>
                 <h3>三十多种新组件</h3>
-                <p>整理时点左上角的加号打开组件库，按 App 找：天气、相识天数、未读消息、TA 在听、今日预算、待办清单、记忆便利贴……预览里就是你自己的数据。同一种可以加好几个，各自选尺寸、指定角色。</p>
+                <p>整理时点左上角的加号打开组件库，按 App 找：天气、相识天数、未读消息、{packageHas('neteaseMusic') && 'TA 在听、'}今日预算、待办清单、记忆便利贴……预览里就是你自己的数据。同一种可以加好几个，各自选尺寸、指定角色。</p>
                 <p>也可以导入自制组件模板，或者在协同工作里选「桌面组件」，让角色帮你写一个。</p>
             </section>
         </> }, { title: '同行与生活记录', body: <>
@@ -69,7 +65,7 @@ export function GameNightUpdatePopup({ onDone, onVisit }: { onDone: () => void; 
         <section>
             <h3>私聊按住说话</h3>
             <p>私聊表情旁多了麦克风，按住说话、松开发送。语音条跟着聊天装扮走，可以回听原声，也能展开看转写。</p>
-            <p className="november-notice-hint">安卓 App 要装新版 APK 才能录音。</p>
+            {!IS_IOS_PACKAGE && <p className="november-notice-hint">安卓 App 要装新版 APK 才能录音。</p>}
         </section>
     </NovemberNotice>;
 }

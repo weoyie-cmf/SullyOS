@@ -99,8 +99,6 @@ describe('processLLMRound — SAR 信封', () => {
       target: 'character',
       phase: 'active',
       surface: '我才不想你。',
-      canonicalField: 'content',
-      surfaceField: 'metadata.sarModuleSurface.surface',
     });
     // 锁屏横幅跟界面一致：显示外显，真意不能漏出去。
     expect(payloads.map((p) => p.notification.body)).toEqual(['我才不想你。', '今天一点都不累']);
@@ -388,13 +386,12 @@ describe('sarEnvelope 纯函数', () => {
   it('parseSarEnvelopeRounds：不要求信封时原文一个字节不动', () => {
     const plan = planFromSARModuleSnapshot(snapshot({ character: { ...CHAR_ACTIVE, phase: 'afterglow' } }))!;
     const raw = '  <CHAR_TRUE>x</CHAR_TRUE>  ';
-    expect(parseSarEnvelopeRounds([raw], plan)).toEqual({ canonical: raw, enveloped: false, pieces: [] });
+    expect(parseSarEnvelopeRounds([raw], plan)).toEqual({ canonical: raw, pieces: [] });
   });
 
   it('parseSarEnvelopeRounds：截断的信封补上闭合再拆', () => {
     const plan = planFromSARModuleSnapshot(snapshot())!;
     const parsed = parseSarEnvelopeRounds(['<SAR_MODULE_OUTPUT><CHAR_TRUE>说到一半<CHAR_SURFACE>外显一半'], plan);
-    expect(parsed.enveloped).toBe(true);
     expect(parsed.canonical).toBe('说到一半');
     expect(parsed.pieces[0].surface).toBe('外显一半');
   });
@@ -407,7 +404,6 @@ describe('sarEnvelope 纯函数', () => {
     ], plan);
     expect(parsed).toEqual({
       canonical: '我去翻翻。\n想起来了，那天去看海。',
-      enveloped: true,
       pieces: [
         { canonical: '我去翻翻。', surface: '我才不翻。' },
         { canonical: '想起来了，那天去看海。' },
@@ -422,6 +418,11 @@ describe('sarEnvelope 纯函数', () => {
     expect(Array.from(clipped)).toHaveLength(SAR_SURFACE_BANNER_MAX);
     expect(clipped.endsWith('…')).toBe(true);
     expect(clipped).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it('保留括号颜文字的外显与横幅，缺少动作行时仍对齐台词', () => {
+    const slots = alignSarSurfaceSegments(sanitizeIntoSegments('（抬头）\n别走。\n好吧。'), '(╥﹏╥)\n(T_T)');
+    expect(slots).toEqual([undefined, {surface: '(╥﹏╥)', banner: '(╥﹏╥)'}, {surface: '(T_T)', banner: '(T_T)'}]);
   });
 
   it('alignSarSurfaceSegments：外显比真意少时后面的段不挂', () => {

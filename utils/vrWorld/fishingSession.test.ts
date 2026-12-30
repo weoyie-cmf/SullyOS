@@ -1,15 +1,18 @@
 import { SAR_STARTING_BALANCE } from './sarEconomy';
+import { unlockFishingClimate } from './fishingClimate';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { runVRSession } from './runSession';
 import { DB } from '../db';
 import { safeFetchJson } from '../safeApi';
 import { buildChatRequestPayload } from '../chatRequestPayload';
 import { createFishingMarketState, ensureActorAccounts, createRequest, readFishingMarketState, saveFishingMarketState } from './fishingMarket';
-import { collectSARLocalBackup, restoreSARLocalBackup } from './sarBackup';
+import { restoreSARLocalBackup } from './sarBackup';
 import { flushFishingDeliveries } from './fishingDelivery';
-import {ensureDinosaurGarden,setGardenVisits,editDino,gardenResidents,findGardenSpace} from './dinosaurGarden';
+import { ensureDinosaurGarden, setGardenVisits, gardenResidents, findGardenSpace } from './dinosaurGarden';
+import { collectSARLocalBackup } from '../../test/fixtures/legacySarBackup';
 const mocks=vi.hoisted(()=>({messages:[] as any[],board:{id:'board',messages:[] as any[],updatedAt:0}}));
 vi.mock('../db',()=>({DB:{
+    getCharacter:vi.fn(async(id:string)=>({id})),
     ensureHomeContextMessages:vi.fn(async()=>{}),
     getVRNovels:vi.fn(async()=>[]),getVRMusicRoom:vi.fn(async()=>null),getEmojis:vi.fn(async()=>[]),getEmojiCategories:vi.fn(async()=>[]),
     getRecentMessagesByCharId:vi.fn(async(id:string)=>mocks.messages.filter(m=>m.charId===id)),getVRCardsByCharId:vi.fn(async(id:string)=>mocks.messages.filter(m=>m.charId===id)),getVRMarketEventIds:vi.fn(async(id:string)=>mocks.messages.filter(m=>m.charId===id).map(m=>m.metadata?.marketEventId).filter(Boolean)),
@@ -26,7 +29,13 @@ const a={id:'a',name:'艾文',vrState:{enabled:true,intervalMinutes:120},memoryP
 const b={id:'b',name:'旁边那位',vrState:{enabled:true,intervalMinutes:120}} as any;
 const deps={char:a,characters:[a,b],userProfile:{name:'用户'} as any,apiConfig:{baseUrl:'https://model.invalid/v1',apiKey:'fake',model:'test'} as any,groups:[],updateCharacter:vi.fn(),forcedRoom:'sar' as const,manual:true};
 const answer=(text:string)=>vi.mocked(safeFetchJson).mockResolvedValue({choices:[{message:{content:text}}]});
-beforeEach(()=>{vi.restoreAllMocks();localStorage.clear();mocks.messages=[];mocks.board={id:'board',messages:[],updatedAt:0};vi.clearAllMocks();saveFishingMarketState({...ensureActorAccounts(createFishingMarketState(42),[{id:'a',name:'艾文',kind:'character'},{id:'b',name:'旁边那位',kind:'character'},{id:'user',name:'用户',kind:'user'}]),lastPulseAt:Date.now()});});
+beforeEach(()=>{vi.restoreAllMocks();localStorage.clear();mocks.messages=[];mocks.board={id:'board',messages:[],updatedAt:0};vi.clearAllMocks();saveFishingMarketState(ensureActorAccounts(createFishingMarketState(42),[{id:'a',name:'艾文',kind:'character'},{id:'b',name:'旁边那位',kind:'character'},{id:'user',name:'用户',kind:'user'}]));});
+it('旧调用指定信号坠落处时直接返回落幕，不调模型或写卡', async () => {
+    expect(await runVRSession({ ...deps, forcedRoom: 'signal' })).toMatchObject({ ok: false, room: 'signal', reason: 'signal-ended' });
+    expect(buildChatRequestPayload).not.toHaveBeenCalled();
+    expect(safeFetchJson).not.toHaveBeenCalled();
+    expect(mocks.messages).toHaveLength(0);
+});
 it('a board encounter uses one character call and saves the committed scene and reaction in activity cards',async()=>{
     let state=ensureActorAccounts(readFishingMarketState(),[{id:'wanderer:0',name:'临时售票员',kind:'wanderer'}]);
     state=createRequest(state,{id:'wanderer:0',name:'临时售票员',kind:'wanderer'},undefined,'替风扇鼓掌',7,'需要一位热心观众',Date.now(),'favor');
@@ -80,6 +89,18 @@ it('manual module-shop invitation stays in the shop even when automatic SAR is d
     expect(readFishingMarketState().fishingTrips||[]).toHaveLength(0);
 });
 
+it('角色足迹写库失败不中断这一趟，也不走 console.error 点亮报错胶囊',async()=>{
+    vi.spyOn(Math,'random').mockReturnValue(0);
+    answer('<ACTIVITY>看了看模块。</ACTIVITY><NOTE>有点意思。</NOTE><BUY>NO</BUY><USE_ON_USER>NO</USE_ON_USER>');
+    const errorLog=vi.spyOn(console,'error');
+    vi.spyOn(console,'warn').mockImplementation(()=>{});
+    const updateCharacter=vi.fn().mockRejectedValue(new Error('磁盘已满'));
+    expect(await runVRSession({...deps,updateCharacter,forcedSARActivity:'module-shop'})).toMatchObject({ok:true});
+    expect(updateCharacter).toHaveBeenCalled();
+    expect(mocks.messages.at(-1).metadata.sarModuleShop).toBeDefined();
+    expect(errorLog).not.toHaveBeenCalled();
+});
+
 it('manual cabinet invitation cannot randomly turn into fishing',async()=>{
     vi.spyOn(Math,'random').mockReturnValue(0);
     answer(JSON.stringify({title:'芯片测试',story:'一场临时芯片故事。',notes:'收好随笔。'}));
@@ -92,6 +113,17 @@ it('a disconnected character cannot be started even through a manual entry',asyn
     expect(await runVRSession({...deps,char:{...a,vrState:{...a.vrState,enabled:false}},forcedSARActivity:'market'})).toMatchObject({ok:false,reason:'not-enabled'});
     expect(safeFetchJson).not.toHaveBeenCalled();
 });
+it('角色钓鱼只把水域的人造气候作为游戏事实传给模型和活动卡', async () => {
+    saveFishingMarketState(unlockFishingClimate(readFishingMarketState()));
+    answer(JSON.stringify({ disposition: 'keep', reaction: '雪落在鱼线上。', shareToUser: null }));
+    expect((await runVRSession({ ...deps, forcedSARActivity: 'fishing' })).ok).toBe(true);
+    const body = JSON.parse((vi.mocked(safeFetchJson).mock.calls[0][1] as any).body);
+    expect(body.messages.at(-1).content).toContain('人造气候，不代表现实');
+    const card = mocks.messages.find(m => m.metadata?.fishing);
+    expect(card.content).toContain('人造气候，不代表现实');
+    expect(card.metadata.fishing).toMatchObject({ weatherSource: 'artificial', weatherLabel: '降雪' });
+    expect(readFishingMarketState().fishingClimate?.used).toBe(0);
+});
 it('one fishing call keeps the rolled catch, sends actual chat and announces personal unlock',async()=>{
     answer(JSON.stringify({disposition:'keep',reaction:'这条很漂亮。',shareToUser:{text:'快看，我钓到了！'}}));
     expect(await runVRSession({...deps,forcedSARActivity:'fishing'})).toMatchObject({ok:true});expect(safeFetchJson).toHaveBeenCalledTimes(1);
@@ -101,7 +133,7 @@ it('one fishing call keeps the rolled catch, sends actual chat and announces per
     expect(mocks.messages.filter(m=>m.type==='text')).toMatchObject([{charId:'a',content:'快看，我钓到了！'}]);
     expect(mocks.messages.some(m=>m.charId==='b'&&m.content.includes('首次解锁'))).toBe(true);
     const payload=JSON.parse((vi.mocked(safeFetchJson).mock.calls[0][1] as any).body);expect(payload.messages[0].content).toContain('ORIGINAL PERSONA');expect(payload.messages.at(-1).content).toContain('程序判定的唯一鱼获');
-    expect(payload.messages.at(-1).content).toContain('previouslyOwned');expect(s.listings).toHaveLength(0);expect(s.lastPulseAt).toBeDefined();
+    expect(payload.messages.at(-1).content).toContain('previouslyOwned');expect(s.listings).toHaveLength(0);
 });
 it('release and share are independent; duplicate species never repeats unlock announcements',async()=>{
     vi.spyOn(Math,'random').mockReturnValue(0);

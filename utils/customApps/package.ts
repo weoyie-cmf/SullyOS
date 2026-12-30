@@ -1,4 +1,5 @@
 // 读取并校验用户导入的 App 包（zip）。包的格式见 docs/custom-apps.md「App 包」。
+import { parse } from 'acorn';
 import type { JSZipObject } from 'jszip';
 import { PACKAGE_CODE_MAX_BYTES, PACKAGE_ICON_MAX_BYTES, PACKAGE_MANIFEST_MAX_BYTES, PACKAGE_MAX_BYTES } from './limits';
 import { validateManifest } from './manifest';
@@ -72,27 +73,70 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/**
+ * 按沙盒真实运行形态核对 app.js 的 JavaScript 语法。
+ * 审核后端跑在 Cloudflare Worker 上，平台禁止 new Function / eval 动态编译字符串；
+ * 而且沙盒里以 `${runtimeSource}\n;${app.code}` 作为普通 Worker 脚本运行（非 ES Module、非函数体），
+ * 用 acorn 按 script 模式且关闭首行 #! 解析，才能和真实运行环境的语法边界一致。
+ */
+function checkCustomAppSyntax(code: string): string | null {
+  // 三个反引号在 JS 语法上会被当成空模板字面量的标签模板调用，解析能过但运行时必报 TypeError，提前单拦。
+  const fenceMatch = /^\s*```/.exec(code);
+  if (fenceMatch) {
+    const line = code.slice(0, fenceMatch.index + fenceMatch[0].length - 3).split('\n').length;
+    return `app.js 第 ${line} 行有语法错误：混入了 Markdown 代码块标记（\`\`\`），请只保留纯 JavaScript 代码`;
+  }
+  try {
+    parse(code, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: false });
+    return null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) return 'app.js 嵌套过深，无法解析';
+    const { loc, pos, message } = error as SyntaxError & { loc?: { line: number; column: number }; pos?: number };
+    const line = loc?.line ?? 1;
+    const column = (loc?.column ?? 0) + 1;
+    if (message.includes("'import' and 'export'")) {
+      return `app.js 第 ${line} 行有语法错误：不支持 import / export 模块语法，请写成普通脚本`;
+    }
+    if (message.includes("'return' outside of function")) {
+      return `app.js 第 ${line} 行有语法错误：return 不能写在函数外`;
+    }
+    if (typeof pos === 'number' && /\bawait[ \t]+$/.test(code.slice(0, pos))) {
+      return `app.js 第 ${line} 行有语法错误：await 仅可用于 async 函数内`;
+    }
+    if (typeof pos === 'number' && pos >= code.trimEnd().length) {
+      return `app.js 在第 ${line} 行末尾意外结束，代码可能没有写完`;
+    }
+    return `app.js 第 ${line} 行第 ${column} 列有语法错误`;
+  }
+}
+
 /** app.js 原文的检查，zip 导入和协同工作做的 App 共用；合格时返回 null，否则返回给用户看的报错。 */
 export function validateCustomAppCode(code: string): string | null {
-  if (!code.trim()) return 'app.js 是空的';
+  if (!code.trim()) return 'app.js 内容为空';
   if (new TextEncoder().encode(code).byteLength > PACKAGE_CODE_MAX_BYTES) return `app.js 最多 ${PACKAGE_CODE_MAX_BYTES / 1024 / 1024} MB`;
-  return null;
+  return checkCustomAppSyntax(code);
 }
 
 /** 读取 App 包；不合规时抛出给用户看的中文错误。 */
-export async function readCustomAppPackage(file: Blob): Promise<CustomAppPackage> {
+export const readCustomAppPackage = async (file: Blob): Promise<CustomAppPackage> => (await openCustomAppPackage(file)).pkg;
+
+/**
+ * 读包，另外给出 app.js 的条目和解压后的字节：审核 Worker 打规范包时沿用这个条目里压好的数据。
+ * readEntry 是怎么解压一个条目，审核 Worker 换成平台自带的解压。
+ */
+export async function openCustomAppPackage(file: Blob, readEntry = readEntryCapped): Promise<{ pkg: CustomAppPackage; codeEntry: JSZipObject; codeBytes: Uint8Array }> {
   if (file.size > PACKAGE_MAX_BYTES) throw new Error('App 包最多 20 MB');
   const signature = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-  if (signature[0] !== 0x50 || signature[1] !== 0x4b) throw new Error('这不是 App 包，App 包应该是一个 zip 文件');
+  if (signature[0] !== 0x50 || signature[1] !== 0x4b) throw new Error('该文件不是 App 包，App 包应为 zip 文件');
 
   const { default: JSZip } = await import('jszip');
   let zip: InstanceType<typeof JSZip>;
   try {
     zip = await JSZip.loadAsync(await file.arrayBuffer());
   } catch {
-    throw new Error('App 包打不开，文件可能已经损坏');
+    throw new Error('无法打开 App 包，文件可能已损坏');
   }
-  if (Object.keys(zip.files).length > MAX_ENTRIES) throw new Error(`App 包里的文件太多了，最多 ${MAX_ENTRIES} 个`);
+  if (Object.keys(zip.files).length > MAX_ENTRIES) throw new Error(`App 包内的文件过多，最多 ${MAX_ENTRIES} 个`);
 
   // zip.file() 只返回文件、不返回目录，且这里只按根目录下的确切名字查。
   const manifestEntry = zip.file('manifest.json');
@@ -101,7 +145,7 @@ export async function readCustomAppPackage(file: Blob): Promise<CustomAppPackage
   if (!codeEntry) throw new Error('App 包里缺少 app.js');
 
   const manifestText = decodeUtf8(
-    await readEntryCapped(manifestEntry, PACKAGE_MANIFEST_MAX_BYTES, `manifest.json 最多 ${PACKAGE_MANIFEST_MAX_BYTES / 1024} KB`),
+    await readEntry(manifestEntry, PACKAGE_MANIFEST_MAX_BYTES, `manifest.json 最多 ${PACKAGE_MANIFEST_MAX_BYTES / 1024} KB`),
     'manifest.json 不是 UTF-8 文本',
   );
   let rawManifest: unknown;
@@ -109,10 +153,8 @@ export async function readCustomAppPackage(file: Blob): Promise<CustomAppPackage
   const validation = validateManifest(rawManifest);
   if (!validation.ok) throw new Error(validation.error);
 
-  const code = decodeUtf8(
-    await readEntryCapped(codeEntry, PACKAGE_CODE_MAX_BYTES, `app.js 解压后超过 ${PACKAGE_CODE_MAX_BYTES / 1024 / 1024} MB`),
-    'app.js 不是 UTF-8 文本',
-  );
+  const codeBytes = await readEntry(codeEntry, PACKAGE_CODE_MAX_BYTES, `app.js 解压后超过 ${PACKAGE_CODE_MAX_BYTES / 1024 / 1024} MB`);
+  const code = decodeUtf8(codeBytes, 'app.js 不是 UTF-8 文本');
   const codeError = validateCustomAppCode(code);
   if (codeError) throw new Error(codeError);
 
@@ -120,11 +162,11 @@ export async function readCustomAppPackage(file: Blob): Promise<CustomAppPackage
   for (const format of ICON_FORMATS) {
     const iconEntry = zip.file(format.name);
     if (!iconEntry) continue;
-    const bytes = await readEntryCapped(iconEntry, PACKAGE_ICON_MAX_BYTES, `图标最多 ${PACKAGE_ICON_MAX_BYTES / 1024 / 1024} MB`);
+    const bytes = await readEntry(iconEntry, PACKAGE_ICON_MAX_BYTES, `图标最多 ${PACKAGE_ICON_MAX_BYTES / 1024 / 1024} MB`);
     if (!format.matches(bytes)) throw new Error(`${format.name} 的内容不是 ${format.mime.slice('image/'.length).toUpperCase()} 图片`);
     icon = `data:${format.mime};base64,${toBase64(bytes)}`;
     break;
   }
 
-  return { manifest: validation.manifest, code, icon };
+  return { pkg: { manifest: validation.manifest, code, icon }, codeEntry, codeBytes };
 }

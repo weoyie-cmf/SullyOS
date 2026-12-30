@@ -6,9 +6,9 @@
 // 界面上完全看不出来，只会表现为「情绪越来越不准」。
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
+import { restoreEvalPrompt } from '../../../utils/emotionEvalCore';
 import {
   resolveEmotionEvalApi,
-  restoreEvalPrompt,
   runAmsgEmotionEval,
   takeEmotionEvalSpec,
 } from './emotionEval';
@@ -215,6 +215,12 @@ describe('takeEmotionEvalSpec 认新旧两种形状', () => {
     };
     expect(takeEmotionEvalSpec(metadata)).toBeNull();
     expect(metadata).not.toHaveProperty('amsgEmotionEval');
+  });
+
+  it('模板在 fire_pack 里（promptInFirePack）→ 认，键照删', () => {
+    const metadata: Record<string, unknown> = { charId: 'c1', amsgEmotionEval: { prompt: '', promptInFirePack: true } };
+    expect(takeEmotionEvalSpec(metadata)).toEqual({ prompt: '', promptInFirePack: true });
+    expect(metadata).toEqual({ charId: 'c1' });
   });
 
   it('没有提示词模板 → 不可用（评估无从谈起）', () => {

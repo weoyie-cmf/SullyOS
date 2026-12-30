@@ -1,4 +1,5 @@
 import {showCloset} from './closetPage.js';
+import {index as pieceIndex} from './pieces/index.js';
 import {visibleClothes} from './specialBody.js';
 import {isLegwearPart} from './glassLeg.js';
 import {drawFigure,figureParts,garmentShelf,garmentTemplate,outfitFitsBody,readFigure,withoutWithdrawnClothes,wornCombinations,wornStyles} from './figure.js';
@@ -80,7 +81,7 @@ const pairedPieces=clothes=>pairedSlots.flatMap(slot=>wornStyles(clothes[slot]))
 function outgoingDetails(state){
   const clothes=visibleClothes(state);
   const linked=new Set((state.combinations || []).flatMap(group=>
-    group.source==='set-coat-details'||group.source==='set-outfit-details'?group.members:[]));
+    group.outfit || group.source==='set-coat-details'||group.source==='set-outfit-details'?group.members:[]));
   // Older sailor outfits predate these groups. Match the whole uniform, never
   // a standalone sailor collar or a bow that happens to use the same drawing.
   if(wornStyles(clothes.coat).includes('cloth-25') && wornStyles(clothes.sleeve).includes('cloth-27')
@@ -224,7 +225,8 @@ export function wearCombination(data,state,outfit,previous,activeId,stack){
       members.push(id);
     }
   }
-  return {figure:{...figure,combinations:[...figure.combinations,{source:outfit.source,members}]},id:members[0]};
+  const group={source:outfit.source,members,...(!stack && previous?.outfit && {outfit:true})};
+  return {figure:{...figure,combinations:[...figure.combinations,group]},id:members[0]};
 }
 // Keep private organization separate from garment data. Moving an item never
 // rewrites its drawing, textures or single-item sharing file.
@@ -261,12 +263,12 @@ function changeGroup(store,fail,{action,name,newName,id}){
     const label=action==='assign' && name===''?'':categoryName(name);
     const index=categories.indexOf(label);
     if(action==='add'){
-      if(index!==-1)throw Error('已有这个分类');
+      if(index!==-1)throw Error('该分类已存在');
       categories.push(label);
     }else if(label && index<0)throw Error('分类已变更，请重新打开衣柜');
     else if(action==='delete' || action==='rename'){
       const next=action==='rename'?categoryName(newName):'';
-      if(next && next!==label && categories.includes(next))throw Error('已有这个分类');
+      if(next && next!==label && categories.includes(next))throw Error('该分类已存在');
       if(next)categories[index]=next;else categories.splice(index,1);
       for(const [key,current] of Object.entries(assignments)){
         if(current!==label)continue;
@@ -277,7 +279,7 @@ function changeGroup(store,fail,{action,name,newName,id}){
       const key=rowId(id);
       const check=store.getKey(id);
       check.onsuccess=()=>{
-        if(check.result===undefined){fail(Error('这件收藏已删除'));return;}
+        if(check.result===undefined){fail(Error('该收藏已删除'));return;}
         if(label)assignments[key]=label;else delete assignments[key];
         writeGroups(store,groups);
       };
@@ -291,6 +293,17 @@ async function loadGroups(){
 }
 export async function updateClosetCategories(change,spaceId){
   await runStore('readwrite',(store,fail)=>changeGroup(store,fail,change),spaceId);
+}
+// A shelf is a display category. Keep the saved attachment slot unchanged
+// even for coats worn as bottoms, or outer sleeves attached to the arms.
+const shelfLabels={...pieceIndex.slots,outer:'外套',legwear:'腿部'};
+function itemShelfLabel(figure,slot){
+  const [id]=wornStyles(figure.clothes[slot]);
+  if(typeof id!=='string')return;
+  const source=id.split('-copy-')[0];
+  const group=figure.edits?.[id+':whole']?.garmentArt?.group;
+  const key=garmentShelf({slot:typeof group==='string'?group:slot,shelf:pieceIndex.shelves?.[source]});
+  return Object.hasOwn(shelfLabels,key)?shelfLabels[key]:undefined;
 }
 // Scan just this user's saved records. Pet shortcuts get a lightweight list;
 // only the editor already loaded with the full catalog needs the raw drawings.
@@ -315,6 +328,7 @@ async function closetIndex(spaceId,editor){
           record.figure.clothes=withoutWithdrawnClothes(record.figure.clothes);
           const row={id,name,kind,slots:Object.keys(record.figure.clothes),category};
           if(!row.slots.length){cursor.continue();return;}
+          if(!editor && kind==='item')row.shelfLabel=itemShelfLabel(record.figure,row.slots[0]);
           rows.push(editor?{...row,data,record,key:rowId(id)}:row);
           cursor.continue();
         }catch(error){fail(error);}
@@ -466,7 +480,7 @@ export async function readGarmentStyle(file,data){
   if(file.size>16*1024*1024)throw Error('款式文件超过 16 MB，请拆成单件后导入');
   let raw;
   try{raw=JSON.parse(await file.text());}catch{throw Error('请选择「导出款式」保存的 JSON 文件');}
-  if(raw?.kind==='outfit')throw Error('这是整套穿搭，请到「我的衣柜」导入衣柜素材');
+  if(raw?.kind==='outfit')throw Error('该文件为整套穿搭，请前往「我的衣柜」导入衣柜素材');
   if(raw?.kind!=='item')throw Error('请选择单件款式 JSON，完整造型请用「打开作品」');
   const item=validateClosetRecord(raw,data);
   const [slot]=Object.keys(item.figure.clothes);
@@ -484,7 +498,7 @@ export async function readGarmentStyle(file,data){
   return item;
 }
 export function wearClosetRecord(data,state,item){
-  if(!outfitFitsBody(data,visibleClothes(state,item.figure.clothes),state.body,item.figure))throw new Error('请先换到这件衣服对应的素体');
+  if(!outfitFitsBody(data,visibleClothes(state,item.figure.clothes),state.body,item.figure))throw new Error('请先切换至该衣服对应的素体');
   return wearGarments(state,item.figure,item.kind);
 }
 export function validateClosetRecord(record,data,{skipWithdrawn=false}={}){
@@ -493,7 +507,7 @@ export function validateClosetRecord(record,data,{skipWithdrawn=false}={}){
   const entries=Object.entries(clean.clothes);
   if(!entries.length && record.figure?.clothes && Object.keys(record.figure.clothes).length && !Object.keys(withoutWithdrawnClothes(record.figure.clothes)).length){
     if(skipWithdrawn)return null;
-    throw new Error('这件收藏中的内置衣物已下架');
+    throw new Error('该收藏中的内置衣物已下架');
   }
   if(!entries.length || (record.kind==='item' && owners(clean.clothes).size!==1) || entries.some(([slot,ids])=>wornStyles(ids).some(id=>garmentTemplate(data,id,clean)?.slot!==slot)))throw new Error('无法识别衣服款式');
   return {version:1,name:record.name.trim().slice(0,60),kind:record.kind,figure:garmentSnapshot(clean,clean.clothes)};

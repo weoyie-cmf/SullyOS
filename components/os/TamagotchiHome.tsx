@@ -1,25 +1,30 @@
 import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { useOS } from '../../context/OSContext';
 import { INSTALLED_APPS, Icons } from '../../constants';
+import { useDisabledApps } from '../../utils/disabledApps';
 import { createPortal } from 'react-dom';
 import { AppID, CharacterProfile, RoomItem, DailySchedule, ScheduleSlot } from '../../types';
-import { DB } from '../../utils/db';
-import { isChatPreviewMessage } from '../../utils/chatMessageVisibility';
+import { useGameHomeChat } from '../../hooks/useGameHomeChat';
 import { getLastInnerState } from '../../utils/emotionApply';
 import { getFlowNarrativeKey } from '../../utils/scheduleInjection';
-import { generateSlotTheater } from '../../utils/theaterGenerator';
+import { generateSlotTheater, isSameSlot, THEATER_KEY_PREFIX, theaterGenerationKey, withLatestTheater } from '../../utils/theaterGenerator';
+import { getGenerationState, runGeneration } from '../../utils/generationRuns';
+import { useGeneration, useGenerationsSettled } from '../../hooks/useGeneration';
 import { roomLaunch } from '../../utils/roomLaunch';
 import TheaterPlayer from '../schedule/TheaterPlayer';
 import AppIcon from './AppIcon';
 import { useHomeShortcuts, type HomeShortcut } from './HomeShortcuts';
 import TokenImg from './TokenImg';
 import { useBlobRefUrl, putImageBlob } from '../../utils/blobRef';
+import { isRoomImageUrl } from '../../utils/roomTemplateAssets';
+import { imageFailure } from '../../hooks/useImagePicker';
 import { processImageToBlob } from '../../utils/file';
 import { hueFromImage, hueFromGradient } from '../../utils/dominantHue';
 import { FURNITURE_ICONS } from '../../utils/furnitureIcons';
 import { isDevDebugAvailable, subscribeDevDebugAvailability } from '../../utils/devDebug';
 import { SCHEMES, hsl, schemePreview, type TgStyle } from './gotchiScheme';
 import { getDailyScheduleForChar } from '../../utils/dailySchedule';
+import { isScheduleManual } from '../../utils/scheduleFeature';
 import { useLocalDateKey } from '../../hooks/useLocalDateKey';
 import { resolveCharTimeZone } from '../../utils/timezone';
 import { getCurrentScheduleSlotIndex, getScheduleWallClock } from '../../utils/scheduleTime';
@@ -59,15 +64,12 @@ const PAL = {
     hot: 'var(--tg-hot)',
     peri: 'var(--tg-peri)',
     gold: '#d9bd85',
-    heart: 'var(--tg-heart)',
-    heartDeep: 'var(--tg-heart-deep)',
     night: '#3a3560',
 };
 // —— 纸质锚色：世界里的道具（木牌/纸卷/手机弹窗/气泡）专用，不跟随明暗方案 ——
 const PAPER = {
     line: '#b3a3e0',
     lineSoft: 'rgba(179,163,224,0.45)',
-    ink: '#7a6cb8',
     hi: '#6b5b9e',
     dim: '#a99bd4',
     cream: '#fdf9f2',
@@ -114,10 +116,6 @@ const makeVars = (st: TgStyle): React.CSSProperties => {
             '--tg-macc-soft': hsl(lineH, gold ? 48 : (mute ? 22 : 58), 74),
             '--tg-macc-glow60': hsl(lineH, 55, 58, 0.6),
             '--tg-rim3': hsl(h, sat(30), 40),
-            '--tg-heart': hsl(accentH, gold ? 48 : 58, 76),
-            '--tg-heart-deep': hsl(accentH, gold ? 52 : 60, 68),
-            '--tg-gem': hsl(accentH, 55, 70, 0.75),
-            '--tg-cloud-shadow': hsl(h, sat(30), 30),
             '--tg-glow16': 'rgba(0,0,0,0.22)',
             '--tg-glow25': 'rgba(0,0,0,0.32)',
             '--tg-glow35': 'rgba(0,0,0,0.42)',
@@ -149,10 +147,6 @@ const makeVars = (st: TgStyle): React.CSSProperties => {
         '--tg-macc-soft': hsl(lineH, gold ? 46 : (mute ? 22 : 58), 68),
         '--tg-macc-glow60': hsl(lineH, 55, 52, 0.5),
         '--tg-rim3': hsl(h, sat(42), 84),
-        '--tg-heart': hsl(accentH, 70, 78),
-        '--tg-heart-deep': hsl(accentH, 66, 70),
-        '--tg-gem': hsl(accentH, 70, 72, 0.75),
-        '--tg-cloud-shadow': hsl(h, sat(52), 85),
         '--tg-glow16': hsl(h, sat(42), 60, 0.16),
         '--tg-glow25': hsl(h, sat(45), 62, 0.25),
         '--tg-glow35': hsl(h, sat(48), 64, 0.35),
@@ -170,7 +164,7 @@ const FLOOR_HORIZON = 65; // 与 RoomApp 一致：地平线 65%
 
 // —— 兜底家具（角色从没装修过小屋时）——
 // 注意：不能 import RoomApp（它是 lazy chunk，引了会把整个小屋 App 拽进主包），
-// 这里放一份轻量镜像：通用默认 = RoomApp.DEFAULT_FURNITURE；Sully = SULLY_FURNITURE 的
+// 这里放一份轻量兜底：通用默认是书桌加盆栽；Sully 是 RoomApp 里 SULLY_FURNITURE 的
 // 摆位副本（去掉了舞台用不到的 descriptionPrompt）。Sully 首次进过小小窝后 roomConfig
 // 会自动落库，此副本只服务于「装完还没进过屋」的新档。
 const FALLBACK_DEFAULT: RoomItem[] = [
@@ -190,7 +184,7 @@ const FALLBACK_FLOOR = 'repeating-linear-gradient(90deg, #e7e5e4 0px, #e7e5e4 20
 // 与 RoomApp.getBgStyle 同口径：url 类走 background 简写（含缩放/平铺），渐变串原样返回
 const getBgStyle = (img: string | undefined, scale: number | undefined, repeat: boolean | undefined, fallback: string): string => {
     if (!img) return fallback;
-    const isUrl = img.startsWith('http') || img.startsWith('data') || img.startsWith('blob:') || img.startsWith('/');
+    const isUrl = isRoomImageUrl(img);
     if (!isUrl) return img;
     const size = scale && scale > 0 ? `${scale}%` : 'cover';
     return `url(${img}) center center / ${size} ${repeat ? 'repeat' : 'no-repeat'}`;
@@ -231,16 +225,6 @@ const Sparkles = React.memo<{ items: Sp[] }>(({ items }) => (
     </>
 ));
 
-// 四角宝石（rotate-45 小方块，华丽卡片标配）
-const GemCorners = React.memo<{ color?: string; inset?: number }>(({ color = 'var(--tg-gem)', inset = 8 }) => (
-    <>
-        {[[0, 0], [1, 0], [0, 1], [1, 1]].map(([r, b], i) => (
-            <span key={i} className="absolute w-1.5 h-1.5 rotate-45 pointer-events-none"
-                style={{ [r ? 'right' : 'left']: inset, [b ? 'bottom' : 'top']: inset, background: color } as React.CSSProperties} />
-        ))}
-    </>
-));
-
 // 页面氛围层：主色底渐变 + 静态星野（多重 radial-gradient 星点）+ 顶部柔光
 const BackDecor = React.memo(() => (
     <div className="absolute inset-0 pointer-events-none">
@@ -272,16 +256,7 @@ const StageItem = React.memo<{ item: RoomItem; onTap: (item: RoomItem) => void }
     </div>
 ));
 
-// ─── 挂在横幅下的小电子钟（时钟功能为主，天色只是表盘氛围）────────────
-// 表盘小屏按时段换底：清晨/白天/黄昏/夜晚/夜深啦；SVG 太阳/弯月，无 emoji 无大云窗。
-const CLOCK_PHASES = {
-    dawn: { label: '清晨', bg: 'linear-gradient(160deg, #ffe9d6, #ffd9e8)', fg: '#9a6f4d', sub: 'rgba(154,111,77,0.75)' },
-    day: { label: '白天', bg: 'linear-gradient(160deg, #bfe0f7, #e8f5fd)', fg: '#3f6f9e', sub: 'rgba(63,111,158,0.75)' },
-    dusk: { label: '黄昏', bg: 'linear-gradient(160deg, #ffc9a3, #e8a7c8)', fg: '#7d4458', sub: 'rgba(125,68,88,0.8)' },
-    night: { label: '夜晚', bg: 'linear-gradient(160deg, #3a3560, #575083)', fg: '#f0edff', sub: 'rgba(240,237,255,0.75)' },
-    late: { label: '夜深啦', bg: 'linear-gradient(160deg, #232045, #3a3560)', fg: '#e4defc', sub: 'rgba(228,222,252,0.78)' },
-} as const;
-type ClockPhase = keyof typeof CLOCK_PHASES;
+type ClockPhase = 'dawn' | 'day' | 'dusk' | 'night' | 'late';
 const clockPhaseOf = (h: number): ClockPhase => (h >= 23 || h < 5) ? 'late' : h < 8 ? 'dawn' : h < 17 ? 'day' : h < 20 ? 'dusk' : 'night';
 
 // ─── 直播看板（云窗位）：一整张 banner——营业中/电子时间都是排版在图上的文字层 ──
@@ -307,7 +282,7 @@ const LiveBoard = React.memo<{
         ? 'linear-gradient(100deg, rgba(15,11,28,0.88) 0%, rgba(15,11,28,0.55) 48%, rgba(15,11,28,0.82) 100%)'
         : 'linear-gradient(100deg, rgba(253,250,246,0.92) 0%, rgba(253,250,246,0.62) 48%, rgba(253,250,246,0.88) 100%)';
     return (
-        <div className="absolute inset-x-4 z-[32] rounded-[1.15rem] overflow-hidden h-[4.8rem]"
+        <div className="absolute left-[max(1rem,var(--safe-left,0px))] right-[max(1rem,var(--safe-right,0px))] z-[32] rounded-[1.15rem] overflow-hidden h-[4.8rem]"
             style={{ top: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 4.55rem)', border: `1.5px solid ${PAL.frameSoft}`, boxShadow: dark ? '0 6px 16px rgba(0,0,0,0.35)' : '0 6px 16px var(--tg-glow25)' }}>
             {/* 底：自定义图，或角色头像拉伸铺底（攻略本选人那味儿）；按明暗罩玻璃纱 */}
             {bgImg ? (
@@ -489,7 +464,7 @@ const Actor = React.memo<{
                 {/* 思绪光点：ta 有心声时头顶飘一朵小云（点开才展开成思绪云；不点只是光点） */}
                 {!night && heartLine && !bubble && !thoughtOpen && (
                     <button onClick={(e) => { e.stopPropagation(); setThoughtOpen(true); setTimeout(() => setThoughtOpen(false), 8000); }}
-                        className="absolute -top-5 left-[62%] leading-none"
+                        className="before:absolute before:-inset-x-2.5 before:-inset-y-3 before:content-[''] absolute -top-5 left-[62%] leading-none"
                         style={{ animation: 'tama-twinkle 2.2s ease-in-out infinite', filter: 'drop-shadow(0 0 6px var(--tg-hotglow60))' }}>
                         <svg viewBox="0 0 24 20" className="w-5 h-4" fill="#fff" stroke={PAL.hot} strokeWidth="1.6">
                             <ellipse cx="9" cy="8" rx="7" ry="5.5" />
@@ -508,7 +483,7 @@ const Actor = React.memo<{
                         <div onClick={(e) => { e.stopPropagation(); setThoughtOpen(false); }}
                             className="relative w-max max-w-[240px] px-3.5 py-2.5 rounded-[18px] animate-pop-in"
                             style={{ background: 'rgba(255,255,255,0.96)', border: `2px dashed ${PAPER.line}`, boxShadow: '0 4px 14px var(--tg-glow35)', transformOrigin: 'bottom center' }}>
-                            <p className="text-[10px] leading-[1.7] break-words" style={{ fontFamily: FONT_CN, color: PAPER.hi, fontStyle: 'italic' }}>{heartLine}</p>
+                            <p className="text-xs leading-[1.7] break-words" style={{ fontFamily: FONT_CN, color: PAPER.hi, fontStyle: 'italic' }}>{heartLine}</p>
                             <span className="absolute -bottom-2 left-[38%] w-2.5 h-2.5 rounded-full" style={{ background: 'rgba(255,255,255,0.96)', border: `1.5px dashed ${PAPER.line}` }} />
                             <span className="absolute -bottom-4 left-[32%] w-1.5 h-1.5 rounded-full" style={{ background: 'rgba(255,255,255,0.96)', border: `1px dashed ${PAPER.line}` }} />
                         </div>
@@ -520,7 +495,7 @@ const Actor = React.memo<{
                         <div onClick={(e) => { if (bubbleIsChat) { e.stopPropagation(); onChat(); } }}
                             className="relative w-max max-w-[230px] px-3 py-1.5 rounded-xl rounded-bl-none animate-pop-in"
                             style={{ background: PAPER.cream, border: `2px solid ${PAPER.line}`, boxShadow: '0 3px 10px var(--tg-glow25)', transformOrigin: 'bottom center' }}>
-                            <p className="text-[10px] font-bold leading-snug break-words" style={{ fontFamily: FONT_PX, color: PAPER.ink }}>{bubble}</p>
+                            <p className="text-xs font-bold leading-snug break-words" style={{ fontFamily: FONT_PX, color: PAPER.hi }}>{bubble}</p>
                         </div>
                     </div>
                 )}
@@ -529,7 +504,7 @@ const Actor = React.memo<{
                 {activity && !night && (
                     <div className="absolute top-[101%] left-1/2 whitespace-nowrap pointer-events-none" style={{ transform: 'translateX(-50%)' }}>
                         <div className="px-2 py-[2px] rounded-full" style={{ background: 'rgba(255,255,255,0.85)', border: `1.5px solid ${PAPER.lineSoft}`, boxShadow: '0 2px 6px var(--tg-glow16)' }}>
-                            <span className="text-[8.5px] font-bold" style={{ fontFamily: FONT_CN, color: PAPER.ink }}>{activity}</span>
+                            <span className="text-[10px] font-bold" style={{ fontFamily: FONT_CN, color: PAPER.hi }}>{activity}</span>
                         </div>
                     </div>
                 )}
@@ -585,7 +560,7 @@ const FullStage = React.memo<{
 // ─── 墙上的日程挂牌：写着 ta 此刻在干嘛；点开垂下当日全程卷轴 ────────
 // 跟随界面风格（细线半透卡 + 内描边），端端正正不摇晃。
 const HangingSign = React.memo<{ text: string; onTap: () => void }>(({ text, onTap }) => (
-    <div className="absolute left-[6%] z-[30] flex flex-col items-center pointer-events-none"
+    <div className="absolute left-[6%] short:left-[calc(max(1rem,var(--safe-left,0px))+3.5rem)] z-[30] flex flex-col items-center pointer-events-none"
         style={{ top: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 9.15rem)' }}>
         {/* 两根吊绳（挂在顶部横幅正下方，不悬空） */}
         <div className="flex gap-6">
@@ -601,17 +576,17 @@ const HangingSign = React.memo<{ text: string; onTap: () => void }>(({ text, onT
             }}>
             <span className="absolute inset-[3px] rounded-[0.6rem] pointer-events-none" style={{ border: '1px solid var(--tg-frame-a22)' }} />
             <span className="absolute top-[2px] right-[5px] text-[7px] pointer-events-none" style={{ color: PAL.frame, opacity: 0.7 }}>✦</span>
-            <span className="text-[10px] font-bold whitespace-nowrap" style={{ fontFamily: FONT_CN, color: PAL.grape }}>{text}</span>
+            <span className="text-[11px] font-bold whitespace-nowrap" style={{ fontFamily: FONT_CN, color: PAL.grape }}>{text}</span>
         </button>
     </div>
 ));
 
 // ─── 当日全程卷轴（点挂牌垂下来）；每个时段可「偷看」调 API 演一段小剧场 ────
 // 跟随界面风格：细线半透强卡 + 内描边 + 星芒标题
-const DayScroll = React.memo<{ slots: { time: string; text: string; passed: boolean; current: boolean }[]; onPeek: (i: number) => void; onClose: () => void }>(({ slots, onPeek, onClose }) => (
+const DayScroll = React.memo<{ slots: { time: string; text: string; passed: boolean; current: boolean }[]; manual: boolean; onPeek: (i: number) => void; onClose: () => void }>(({ slots, manual, onPeek, onClose }) => (
     <>
         <div className="absolute inset-0 z-[85]" onClick={onClose} />
-        <div className="absolute left-4 right-[22%] z-[86] rounded-2xl px-4 pt-3 pb-4 animate-pop-in"
+        <div className="absolute left-[max(1rem,var(--safe-left,0px))] right-[22%] short:!top-[calc(var(--chrome-top)+0.75rem)] z-[86] rounded-2xl px-4 pt-3 pb-4 animate-pop-in"
             style={{
                 top: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 12.6rem)',
                 background: PAL.cardHi,
@@ -621,17 +596,17 @@ const DayScroll = React.memo<{ slots: { time: string; text: string; passed: bool
             <div className="absolute inset-[4px] rounded-[0.85rem] pointer-events-none" style={{ border: '1px solid var(--tg-frame-a22)' }} />
             <div className="flex items-center justify-between mb-2">
                 <span className="text-[11px] font-bold" style={{ fontFamily: FONT_CN, color: PAL.grape }}>今天的一天 ✦</span>
-                <button onClick={onClose} className="px-1" style={{ color: PAL.fade }}>×</button>
+                <button onClick={onClose} className="relative before:absolute before:-inset-x-3 before:-top-3 before:-bottom-1.5 before:content-[''] px-1" style={{ color: PAL.fade }}>×</button>
             </div>
             {slots.length > 0 ? (
-                <div className="space-y-1 max-h-[42vh] overflow-y-auto no-scrollbar">
+                <div className="space-y-1 pb-0.5 max-h-[42vh] overflow-y-auto no-scrollbar">
                     {slots.map((s, i) => (
                         <div key={i} className="flex items-center gap-2 py-0.5">
-                            <span className="text-[9px] tabular-nums shrink-0" style={{ fontFamily: FONT_PX, color: s.passed ? PAL.ink : PAL.fade }}>{s.time}</span>
+                            <span className="text-[11px] tabular-nums shrink-0" style={{ fontFamily: FONT_PX, color: s.passed ? PAL.ink : PAL.grape }}>{s.time}</span>
                             <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: s.current ? PAL.hot : (s.passed ? PAL.ink : 'var(--tg-frame-a30)') }} />
-                            <span className="flex-1 text-[10.5px] leading-relaxed" style={{ fontFamily: FONT_CN, color: s.passed ? PAL.grape : PAL.fade }}>{s.text}</span>
+                            <span className="flex-1 text-xs leading-relaxed" style={{ fontFamily: FONT_CN, color: PAL.grape }}>{s.text}</span>
                             {/* 偷看这一刻：调 API 演一段角色行为（小剧场） */}
-                            <button onClick={() => onPeek(i)} className="shrink-0 px-2 py-[3px] rounded-full text-[9px] font-bold active:scale-95"
+                            <button onClick={() => onPeek(i)} className="relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] shrink-0 px-2 py-[3px] rounded-full text-xs font-bold active:scale-95"
                                 style={{ background: s.current ? `linear-gradient(135deg, ${PAL.pink}, ${PAL.hot})` : PAL.card, color: s.current ? '#fff' : PAL.grape, border: `1.5px solid ${s.current ? 'transparent' : PAL.frameSoft}`, fontFamily: FONT_CN }}>
                                 偷看
                             </button>
@@ -639,7 +614,7 @@ const DayScroll = React.memo<{ slots: { time: string; text: string; passed: bool
                     ))}
                 </div>
             ) : (
-                <p className="text-[10px] leading-relaxed" style={{ fontFamily: FONT_CN, color: PAL.fade }}>今天的日程还没生成——去聊两句，ta 的一天就会长出来。</p>
+                <p className="text-xs leading-relaxed" style={{ fontFamily: FONT_CN, color: PAL.grape }}>{manual ? '今天的日程还没生成，可以在聊天的日程面板里生成。' : '今天的日程还没生成，聊上几句就会有了。'}</p>
             )}
         </div>
     </>
@@ -653,13 +628,13 @@ const WorldPortals = React.memo<{ onHome: () => void; onDream: () => void }>(({ 
         { key: 'home', label: '家园', en: 'HOME', icon: ICON.door, onClick: onHome },
         { key: 'kanata', label: kanata.app.name, en: kanata.replaced ? 'APP' : 'KANATA', icon: kanata.replaced ? kanata.icon : <Icons.VRWorld className="w-full h-full" /> },
         { key: 'dream', label: '梦境', en: 'DREAM', icon: ICON.moon, onClick: onDream },
-    ];
+    ].filter(p => p.key !== 'kanata' || !kanata.props.hidden);
     return (
-        <div className="absolute right-3 z-[35] flex flex-col items-center" style={{ top: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 10rem)' }}>
+        <div className="absolute right-[max(0.75rem,var(--safe-right,0px))] short:!top-[calc(var(--chrome-top)+9.75rem)] z-[35] flex flex-col short:flex-row items-center short:gap-2" style={{ top: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 10rem)' }}>
             {portals.map((p, i) => (
                 <React.Fragment key={p.key}>
                     {i > 0 && (
-                        <div className="flex flex-col items-center py-0.5 pointer-events-none">
+                        <div className="flex flex-col short:hidden items-center py-0.5 pointer-events-none">
                             <span style={{ width: 1, height: 7, background: PAL.frameSoft }} />
                             <span className="text-[6px] leading-none my-0.5" style={{ color: PAL.frame }}>◆</span>
                             <span style={{ width: 1, height: 7, background: PAL.frameSoft }} />
@@ -684,7 +659,7 @@ const FloorPhone = React.memo<{ unread: number; open: boolean; msgs: { id: numbe
     ({ unread, open, msgs, onToggle, onChat }) => (
         <>
             <button onClick={onToggle} aria-label="ta 的手机"
-                className="absolute left-4 z-[30] active:scale-90 transition-transform"
+                className="absolute left-[max(1rem,var(--safe-left,0px))] z-[30] active:scale-90 transition-transform"
                 style={{ bottom: 'calc(var(--safe-bottom, 0px) + 7.6rem)' }}>
                 <div className="relative w-9 h-12 rounded-[10px] p-[3px] rotate-[-8deg]"
                     style={{
@@ -699,7 +674,7 @@ const FloorPhone = React.memo<{ unread: number; open: boolean; msgs: { id: numbe
                         <span className="w-3 h-[2px] rounded-full" style={{ background: unread > 0 ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.4)' }} />
                     </div>
                     {unread > 0 && (
-                        <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full flex items-center justify-center text-[9px] font-bold text-white"
+                        <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full flex items-center justify-center text-[10px] font-bold text-white"
                             style={{ background: PAL.hot, border: '1.5px solid #fff' }}>{unread > 99 ? '99+' : unread}</span>
                     )}
                 </div>
@@ -707,7 +682,7 @@ const FloorPhone = React.memo<{ unread: number; open: boolean; msgs: { id: numbe
             {open && (
                 <>
                     <div className="absolute inset-0 z-[85]" onClick={onToggle} />
-                    <div className="absolute left-4 right-[24%] z-[86] rounded-2xl px-3.5 py-3 animate-pop-in"
+                    <div className="absolute left-[max(1rem,var(--safe-left,0px))] right-[24%] short:!bottom-[calc(var(--safe-bottom,0px)+1rem)] short:max-h-[calc(100%-var(--chrome-top)-var(--safe-bottom,0px)-1.5rem)] short:overflow-y-auto z-[86] rounded-2xl px-3.5 py-3 animate-pop-in"
                         style={{
                             bottom: 'calc(var(--safe-bottom, 0px) + 11rem)',
                             background: 'rgba(255,255,255,0.96)', border: `2px solid ${PAPER.line}`, boxShadow: '0 10px 26px var(--tg-glow35)',
@@ -716,21 +691,21 @@ const FloorPhone = React.memo<{ unread: number; open: boolean; msgs: { id: numbe
                             <div className="space-y-1.5 mb-2.5">
                                 {msgs.map(m => (
                                     <div key={m.id} className={`flex ${m.mine ? 'justify-end' : 'justify-start'}`}>
-                                        <div className="max-w-[85%] px-2.5 py-1.5 rounded-xl text-[10.5px] leading-relaxed"
+                                        <div className="max-w-[85%] px-2.5 py-1.5 rounded-xl text-xs leading-relaxed"
                                             style={m.mine
-                                                ? { background: `linear-gradient(135deg, #a8b8e8, #f4a6cc)`, color: '#fff', borderBottomRightRadius: 4, fontFamily: FONT_CN }
-                                                : { background: PAPER.cream, color: PAPER.ink, border: `1.5px solid ${PAPER.lineSoft}`, borderBottomLeftRadius: 4, fontFamily: FONT_CN }}>
+                                                ? { background: `linear-gradient(135deg, #a8b8e8, #f4a6cc)`, color: '#463a6e', borderBottomRightRadius: 4, fontFamily: FONT_CN }
+                                                : { background: PAPER.cream, color: PAPER.hi, border: `1.5px solid ${PAPER.lineSoft}`, borderBottomLeftRadius: 4, fontFamily: FONT_CN }}>
                                             {m.text}
                                         </div>
                                     </div>
                                 ))}
                             </div>
                         ) : (
-                            <p className="text-[10px] mb-2.5" style={{ fontFamily: FONT_CN, color: PAPER.dim }}>还没聊过天，说点什么吧。</p>
+                            <p className="text-xs mb-2.5" style={{ fontFamily: FONT_CN, color: PAPER.hi }}>还没聊过天，说点什么吧。</p>
                         )}
                         <button onClick={onChat} className="w-full flex items-center gap-2 px-3 py-2 rounded-xl active:scale-[0.99] transition-transform"
                             style={{ background: PAPER.cream, border: `2px solid ${PAPER.lineSoft}` }}>
-                            <span className="flex-1 text-left text-[10.5px]" style={{ color: PAPER.dim, fontFamily: FONT_CN }}>回点什么…</span>
+                            <span className="flex-1 text-left text-xs" style={{ color: PAPER.hi, fontFamily: FONT_CN }}>回点什么…</span>
                             <span className="w-5.5 h-5.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0"
                                 style={{ background: `linear-gradient(135deg, #f4a6cc, ${PAPER.hot})` }}>
                                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#fff" className="w-3 h-3"><path d="M3.478 2.404a.75.75 0 0 0-.926.941l2.432 7.905H13.5a.75.75 0 0 1 0 1.5H4.984l-2.432 7.905a.75.75 0 0 0 .926.94 60.519 60.519 0 0 0 18.445-8.986.75.75 0 0 0 0-1.218A60.517 60.517 0 0 0 3.478 2.404Z" /></svg>
@@ -748,7 +723,6 @@ const FloorPhone = React.memo<{ unread: number; open: boolean; msgs: { id: numbe
 const DOCK_GLYPHS: Record<string, React.ReactNode> = {
     heart: <svg viewBox="0 0 24 24" className="w-full h-full" fill="currentColor"><path d="M12 21s-7.5-4.9-9.8-9.2C.7 8.9 2.4 5.4 5.7 5.1c1.9-.2 3.7.8 4.7 2.4h3.2c1-1.6 2.8-2.6 4.7-2.4 3.3.3 5 3.8 3.5 6.7C19.5 16.1 12 21 12 21z" transform="scale(0.92) translate(1,1)" /></svg>,
     neural: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="7" r="3" /><circle cx="5" cy="17" r="2" /><circle cx="19" cy="17" r="2" /><path d="M10 9.5 6.3 15M14 9.5l3.7 5.5M7 17h10" /></svg>,
-    talk: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3c-1.4 0-2.8-.3-4-.9L3 20l1.2-4.3a8 8 0 0 1-1.2-4.2A8.4 8.4 0 0 1 11.5 3.2 8.4 8.4 0 0 1 21 11.5z" /><circle cx="8.5" cy="11.5" r="0.6" fill="currentColor" /><circle cx="12" cy="11.5" r="0.6" fill="currentColor" /><circle cx="15.5" cy="11.5" r="0.6" fill="currentColor" /></svg>,
     home: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9h13v-9" /><path d="M10 19v-5h4v5" /></svg>,
     album: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2.5" /><path d="M8 3.5v17" /><path d="M14.2 8.4l.9 1.9 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z" fill="currentColor" stroke="none" /></svg>,
     gear: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.5a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.5h4l.4-2.5a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z" /></svg>,
@@ -759,7 +733,6 @@ const DOCK_GLYPHS: Record<string, React.ReactNode> = {
 const ICON = {
     palette: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-3.9-4-7.4-9-7.4Z" /><circle cx="7.5" cy="11" r="1" fill="currentColor" stroke="none" /><circle cx="10.5" cy="7.5" r="1" fill="currentColor" stroke="none" /><circle cx="14.5" cy="7.5" r="1" fill="currentColor" stroke="none" /><circle cx="17" cy="11" r="1" fill="currentColor" stroke="none" /></svg>,
     door: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M5 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17" /><path d="M3 21h18" /><circle cx="13" cy="12" r="0.9" fill="currentColor" stroke="none" /></svg>,
-    tv: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><rect x="3" y="7" width="18" height="12" rx="2" /><path d="M8 3l4 4 4-4" /><path d="M17 11v4" /></svg>,
     moon: <svg viewBox="0 0 24 24" className="w-full h-full" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M20 13.5A8 8 0 1 1 10.5 4a6.3 6.3 0 0 0 9.5 9.5Z" /></svg>,
 };
 
@@ -769,7 +742,7 @@ const DockBtn: React.FC<{ item: HomeShortcut; glyph: React.ReactNode; cn: string
         <div className="relative w-6 h-6 text-[1.5rem]" style={{ color: PAL.frame }}>
             {item.replaced ? item.icon : glyph}
             {item.id===AppID.Chat && unread > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-0.5 rounded-full flex items-center justify-center text-[8px] font-bold text-white"
+                <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-0.5 rounded-full flex items-center justify-center text-[10px] font-bold text-white"
                     style={{ background: PAL.hot, border: `1px solid ${PAL.cardHi}` }}>{unread > 99 ? '99' : unread}</span>
             )}
         </div>
@@ -792,7 +765,7 @@ const TamagotchiHome: React.FC = () => {
     );
     const charDateKey = useLocalDateKey(resolveCharTimeZone(char));
 
-    const [stat, setStat] = useState<{ msgCount: number; pokeLines: string[]; recent: { id: number; mine: boolean; text: string }[] }>({ msgCount: 0, pokeLines: [], recent: [] });
+    const stat = useGameHomeChat('tamagotchi', isDataLoaded ? char?.id : undefined, lastMsgTimestamp);
     const [drawerOpen, setDrawerOpen] = useState(false);
     // 今日日程（当前日程卡 + 心声兜底）：一天一份，进屏取一次
     const [schedule, setSchedule] = useState<DailySchedule | null>(null);
@@ -820,8 +793,8 @@ const TamagotchiHome: React.FC = () => {
             setBoardImg(ref);
             try { localStorage.setItem(`tama_board_img_${charId}`, ref); } catch { /* 存不进也能用到刷新前 */ }
             addToast('看板图已更新 ✦', 'success');
-        } catch (err: any) {
-            addToast(err?.message || '图片处理失败', 'error');
+        } catch (err) {
+            addToast(imageFailure('看板图', err, file), 'error');
         }
     }, [addToast, char?.id]);
     const clearBoardImg = useCallback(async () => {
@@ -845,8 +818,16 @@ const TamagotchiHome: React.FC = () => {
         if (char) try { localStorage.setItem(`tama_board_fg_${char.id}`, v); } catch { /* ignore */ }
     }, [char?.id]);
     // 日程详细演绎（小剧场）：点纸卷里「偷看此刻」时生成并播放
-    const [theater, setTheater] = useState<{ schedule: DailySchedule; slotIndex: number } | null>(null);
-    const [theaterGenerating, setTheaterGenerating] = useState(false);
+    const [theater, setTheater] = useState<ScheduleSlot | null>(null);
+    // 播放器关掉后生成照常进行，所以按整类重读日程
+    useGenerationsSettled(THEATER_KEY_PREFIX, async () => {
+        if (!char) return;
+        const latest = await getDailyScheduleForChar(char);
+        setSchedule(previous => previous?.charId === char.id ? latest : previous);
+    });
+    const theaterGeneration = useGeneration(schedule && theater ? theaterGenerationKey(schedule, theater) : `${THEATER_KEY_PREFIX}none`);
+    const shownTheater = theater && (schedule?.slots.find(s => isSameSlot(s, theater)) ?? theater);
+    const theaterSlot = shownTheater && schedule ? withLatestTheater(schedule, shownTheater) : shownTheater;
     const [devDebugVisible, setDevDebugVisible] = useState(() => isDevDebugAvailable());
     useEffect(() => subscribeDevDebugAvailability(setDevDebugVisible), []);
 
@@ -904,34 +885,6 @@ const TamagotchiHome: React.FC = () => {
         }
     }, [char?.id]);
 
-    // 取数：消息数（Lv/经验条）+ ta 最近 30 条文字回复（戳一戳台词，最新在前按顺序循环）
-    // + 消息卡的最近 3 条文本气泡预览（同一次查询顺手带出，不多读一次库）
-    useEffect(() => {
-        if (!isDataLoaded || !char) { setStat({ msgCount: 0, pokeLines: [], recent: [] }); return; }
-        let cancelled = false;
-        DB.getMessagesByCharId(char.id).then(msgs => {
-            if (cancelled) return;
-            const visible = msgs.filter(isChatPreviewMessage);
-            const lines = visible
-                .filter(m => m.role === 'assistant')
-                .map(m => m.content.replace(/\[.*?\]/g, '').trim())
-                .filter(t => t.length > 0)
-                .slice(-30)
-                .reverse()
-                .map(t => t.length > 42 ? t.slice(0, 42) + '…' : t);
-            const recent = visible
-                .filter(m => (m.role === 'user' || m.role === 'assistant') && (!m.type || m.type === 'text') && typeof m.content === 'string' && m.content.trim())
-                .slice(-3)
-                .map(m => ({
-                    id: m.id,
-                    mine: m.role === 'user',
-                    text: m.content.length > 56 ? m.content.slice(0, 56) + '…' : m.content,
-                }));
-            setStat({ msgCount: msgs.filter(m => m.role !== 'system').length, pokeLines: lines, recent });
-        }).catch(() => {});
-        return () => { cancelled = true; };
-    }, [char?.id, lastMsgTimestamp, isDataLoaded]);
-
     // 今日日程：换角色 / 有新消息（聊天会触发生成）时刷一次
     useEffect(() => {
         if (!char) { setSchedule(null); return; }
@@ -982,7 +935,7 @@ const TamagotchiHome: React.FC = () => {
         try {
             for (const cand of [wallImg, floorImg, actorImg]) {
                 if (!cand) continue;
-                const isUrl = cand.startsWith('http') || cand.startsWith('data') || cand.startsWith('blob:');
+                const isUrl = isRoomImageUrl(cand);
                 const h = isUrl ? await hueFromImage(cand) : hueFromGradient(cand);
                 if (h !== null) {
                     applyStyle({ ...style, id: 'custom', name: '小窝色', hue: ((Math.round(h) % 360) + 360) % 360, gold: false, mute: false });
@@ -990,7 +943,7 @@ const TamagotchiHome: React.FC = () => {
                     return;
                 }
             }
-            addToast('没提取到明显的主色，试试选个方案', 'info');
+            addToast('未提取到明显的主色，请选择配色方案', 'info');
         } finally {
             setExtracting(false);
         }
@@ -1026,7 +979,6 @@ const TamagotchiHome: React.FC = () => {
     })), [schedule, curSlot?.startTime]);
     const charUnread = char ? (unreadMessages[char.id] || 0) : 0;
 
-    const openRoom = useCallback(() => openApp(AppID.Room), [openApp]);
     const openChat = useCallback(() => openApp(AppID.Chat), [openApp]);
     // 世界化入口：带意图打开小屋 App（RoomApp 挂载时消费，落到对应分区 / 开梦境）
     const openHomeland = useCallback(() => { roomLaunch.request({ tab: 'worldHome' }); openApp(AppID.Room); }, [openApp]);
@@ -1038,29 +990,28 @@ const TamagotchiHome: React.FC = () => {
     }, [characters, char, setActiveCharacterId]);
 
     // 日程详细演绎（小剧场）：偷看某个时段，调 API 生成一段角色行为演出。
-    const runTheater = useCallback(async (slotIndex: number, force = false) => {
-        if (!char || !schedule) return;
-        setTheater({ schedule, slotIndex });
+    const runTheater = useCallback((slot: ScheduleSlot | undefined, force = false) => {
+        if (!char || !schedule || !slot) return;
+        setTheater(slot);
         setScrollOpen(false);
-        setTheaterGenerating(true);
-        try {
-            const updated = await generateSlotTheater(char, userProfile, schedule, slotIndex, apiConfig, force);
-            if (updated) { setSchedule(updated); setTheater({ schedule: updated, slotIndex }); }
-        } catch (e) {
-            console.warn('[Gotchi] theater gen failed:', e);
-        } finally {
-            setTheaterGenerating(false);
-        }
+        const key = theaterGenerationKey(schedule, slot);
+        // 已有演出直接放；正在生成或上次失败的，先看那一轮的状态
+        if (!force && (slot.theater?.lines.length || getGenerationState(key).status !== 'idle')) return;
+        void runGeneration(key, `正在窥视${char.name}`, async gen => {
+            const index = schedule.slots.findIndex(s => isSameSlot(s, slot));
+            if (!await generateSlotTheater(char, userProfile, schedule, index, apiConfig, force, gen.signal)) throw new Error('日程已更新。请关闭后重新选择时段。');
+        });
     }, [char, schedule, userProfile, apiConfig]);
 
+    const disabledApps = useDisabledApps();
     const drawerApps = useMemo(
-        () => INSTALLED_APPS.filter(a => a.id !== AppID.CharCreatorDev || devDebugVisible),
-        [devDebugVisible]
+        () => INSTALLED_APPS.filter(a => (a.id !== AppID.CharCreatorDev || devDebugVisible) && !disabledApps.has(a.id)),
+        [devDebugVisible, disabledApps]
     );
 
     const overlayOpen = drawerOpen || paletteOpen || scrollOpen || phoneOpen || theater;
     return (
-        <div className="h-full w-full relative z-10 overflow-hidden select-none"
+        <div className="sully-launcher-tamagotchi h-full w-full relative z-10 overflow-hidden select-none"
             data-home-overlay-open={overlayOpen ? '' : undefined} data-home-gesture={overlayOpen ? '' : undefined}
             style={{ ...rootVars, color: PAL.ink, fontFamily: FONT_CN }}>
             {/* 本皮肤专用 keyframes（只碰 transform/opacity） */}
@@ -1074,7 +1025,7 @@ const TamagotchiHome: React.FC = () => {
             `}</style>
 
             {/* ===== 报头（高级横幅，参考稿）：细线环头像 · 衬线名字 · Lv·时间 · 经验条 · 调色/通话圆钮 ===== */}
-            <div className="absolute top-0 inset-x-0 z-[40] px-3" style={{ paddingTop: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 0.7rem)' }}>
+            <div className="absolute top-0 inset-x-0 z-[40] pl-[max(0.75rem,var(--safe-left,0px))] pr-[max(0.75rem,var(--safe-right,0px))]" style={{ paddingTop: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 0.7rem)' }}>
                 {char ? (
                     <div className="relative flex items-center gap-3 rounded-[1.4rem] pl-2 pr-2.5 py-2"
                         style={{ background: PAL.card, border: `1.5px solid ${PAL.frameSoft}`, boxShadow: '0 5px 16px var(--tg-glow25)' }}>
@@ -1092,7 +1043,7 @@ const TamagotchiHome: React.FC = () => {
                         <div className="flex-1 min-w-0">
                             <div className="flex items-baseline gap-2">
                                 <span className="text-[17px] leading-none truncate" style={{ fontFamily: FONT_NUM, color: PAL.grape, letterSpacing: '0.03em' }}>{char.name}</span>
-                                <span className="text-[9px] tabular-nums shrink-0" style={{ fontFamily: FONT_PX, color: PAL.fade }}>Lv.{level} · {hh}:{mm}{night ? ' ·🌙' : ''}</span>
+                                <span className="text-[10px] tabular-nums shrink-0" style={{ fontFamily: FONT_PX, color: PAL.fade }}>Lv.{level} · {hh}:{mm}{night ? ' ·🌙' : ''}</span>
                             </div>
                             <div className="h-[5px] rounded-full overflow-hidden mt-1.5" style={{ background: 'var(--tg-frame-a22)' }}>
                                 <div className="h-full rounded-full" style={{ width: `${Math.max(3, Math.min(100, Math.round((exp / expMax) * 100)))}%`, background: `linear-gradient(90deg, ${PAL.peri}, ${PAL.pink}, ${PAL.hot})`, boxShadow: '0 0 6px var(--tg-frame-a30)' }} />
@@ -1100,7 +1051,7 @@ const TamagotchiHome: React.FC = () => {
                         </div>
                         {/* 调色（SVG，不用 emoji） */}
                         <button onClick={() => setPaletteOpen(v => !v)} aria-label="界面风格"
-                            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-transform"
+                            className="relative before:absolute before:-inset-[5.5px] before:content-[''] w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-transform"
                             style={{ background: PAL.cardHi, border: `1.5px solid ${PAL.frameSoft}`, color: PAL.grape }}>
                             <span className="w-4 h-4">{ICON.palette}</span>
                         </button>
@@ -1126,7 +1077,7 @@ const TamagotchiHome: React.FC = () => {
             {paletteOpen && (
                 <>
                     <div className="absolute inset-0 z-[45]" onClick={() => setPaletteOpen(false)} />
-                    <div className="absolute right-4 z-50 w-[16.5rem] rounded-2xl p-3.5 animate-pop-in"
+                    <div className="absolute right-[max(1rem,var(--safe-right,0px))] short:!top-[calc(var(--chrome-top)+0.5rem)] short:max-h-[calc(100%-var(--chrome-top)-var(--safe-bottom,0px)-1rem)] short:overflow-y-auto z-50 w-[16.5rem] rounded-2xl p-3.5 animate-pop-in"
                         style={{ top: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 4.6rem)', background: PAL.cardHi, border: `1.5px solid ${PAL.frameSoft}`, boxShadow: '0 10px 26px var(--tg-glow35)' }}>
                         <div className="absolute inset-[4px] rounded-[0.85rem] pointer-events-none" style={{ border: '1px solid var(--tg-frame-a22)' }} />
                         <div className="flex items-center gap-1.5 mb-2.5">
@@ -1147,17 +1098,17 @@ const TamagotchiHome: React.FC = () => {
                                             <span className="absolute inset-x-4 bottom-1.5 h-[2px] rounded-full" style={{ background: pv.line, opacity: 0.5 }} />
                                             {active && <span className="text-[9px]" style={{ color: pv.line }}>✦</span>}
                                         </span>
-                                        <span className="text-[8.5px] leading-none" style={{ fontFamily: FONT_CN, color: active ? PAL.grape : PAL.fade }}>{s.name}</span>
+                                        <span className="text-[11px] leading-none" style={{ fontFamily: FONT_CN, color: PAL.grape }}>{s.name}</span>
                                     </button>
                                 );
                             })}
                         </div>
                         <button onClick={extractRoomHue} disabled={extracting}
-                            className="w-full py-2 rounded-xl text-[11px] font-bold active:scale-95 transition-transform disabled:opacity-60 flex items-center justify-center gap-1.5"
+                            className="w-full py-2 rounded-xl text-xs font-bold active:scale-95 transition-transform disabled:opacity-60 flex items-center justify-center gap-1.5"
                             style={{ background: PAL.card, border: `1.5px solid ${PAL.frame}`, color: PAL.grape, fontFamily: FONT_CN }}>
                             <span className="w-3.5 h-3.5">{DOCK_GLYPHS.home}</span>{extracting ? '正在打量小窝…' : '提取小窝主色'}
                         </button>
-                        <p className="text-[8.5px] leading-relaxed mt-2 text-center" style={{ color: PAL.fade, fontFamily: FONT_CN }}>
+                        <p className="text-xs leading-relaxed mt-2 text-center" style={{ color: PAL.grape, fontFamily: FONT_CN }}>
                             从 ta 的墙纸 / 地板 / 立绘里找主色，保留当前明暗基调
                         </p>
                         {/* ── 看板 Banner：换图 / 字色 / 恢复默认（铅笔从 banner 上收进来了） ── */}
@@ -1168,20 +1119,20 @@ const TamagotchiHome: React.FC = () => {
                         </div>
                         <div className="flex gap-2">
                             <button onClick={() => boardInputRef.current?.click()}
-                                className="flex-1 py-2 rounded-xl text-[10.5px] font-bold active:scale-95 transition-transform flex items-center justify-center gap-1.5"
+                                className="flex-1 py-2 rounded-xl text-xs font-bold active:scale-95 transition-transform flex items-center justify-center gap-1.5"
                                 style={{ background: PAL.card, border: `1.5px solid ${PAL.frameSoft}`, color: PAL.grape, fontFamily: FONT_CN }}>
                                 <svg viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-                                {boardImg ? '换一张图' : '上传横图'}
+                                {boardImg ? '更换图片' : '上传横图'}
                             </button>
                             {boardImg && (
                                 <>
                                     <button onClick={() => boardColorRef.current?.click()} aria-label="看板文字颜色"
-                                        className="w-[2.4rem] py-2 rounded-xl flex items-center justify-center active:scale-95 transition-transform"
+                                        className="relative before:absolute before:-inset-x-1 before:-inset-y-1.5 before:content-[''] w-[2.4rem] py-2 rounded-xl flex items-center justify-center active:scale-95 transition-transform"
                                         style={{ background: PAL.card, border: `1.5px solid ${PAL.frameSoft}` }}>
                                         <span className="w-3.5 h-3.5 rounded-full" style={{ background: boardFg || (style.dark ? '#ffffff' : 'var(--tg-grape)'), boxShadow: '0 0 0 1.5px var(--tg-frame-a30)' }} />
                                     </button>
                                     <button onClick={() => void clearBoardImg()} aria-label="恢复默认看板"
-                                        className="w-[2.4rem] py-2 rounded-xl flex items-center justify-center active:scale-95 transition-transform"
+                                        className="relative before:absolute before:-inset-x-1 before:-inset-y-1.5 before:content-[''] w-[2.4rem] py-2 rounded-xl flex items-center justify-center active:scale-95 transition-transform"
                                         style={{ background: PAL.card, border: `1.5px solid ${PAL.frameSoft}`, color: PAL.fade }}>
                                         <svg viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5"><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
                                     </button>
@@ -1210,9 +1161,9 @@ const TamagotchiHome: React.FC = () => {
                     <input type="color" ref={boardColorRef} className="hidden" value={boardFg} onChange={onBoardColor} />
                     <CeilingCharms />
                     <HangingSign text={signText} onTap={() => setScrollOpen(true)} />
-                    {scrollOpen && <DayScroll slots={scrollSlots} onPeek={runTheater} onClose={() => setScrollOpen(false)} />}
+                    {scrollOpen && <DayScroll slots={scrollSlots} manual={isScheduleManual(char)} onPeek={i => runTheater(schedule?.slots[i])} onClose={() => setScrollOpen(false)} />}
 
-                    {/* 右侧世界之门：家园 / 像素家园 / 梦境 */}
+                    {/* 右侧世界之门：家园 / 梦境 */}
                     <WorldPortals onHome={openHomeland} onDream={openDream} />
 
                     {/* 地板上的 ta 的手机（未读会亮；点开小弹窗，一键去回） */}
@@ -1222,18 +1173,18 @@ const TamagotchiHome: React.FC = () => {
 
                     {/* 观察旁白（点家具后出现，贴在 dock 上方） */}
                     {observation && (
-                        <div className="absolute inset-x-4 z-[38] px-3.5 py-2.5 rounded-2xl"
+                        <div className="absolute left-[max(1rem,var(--safe-left,0px))] right-[max(1rem,var(--safe-right,0px))] z-[38] px-3.5 py-2.5 rounded-2xl"
                             style={{ bottom: 'calc(var(--safe-bottom, 0px) + 7.4rem)', background: 'rgba(255,255,255,0.92)', border: `1.5px solid ${PAPER.lineSoft}`, boxShadow: '0 4px 12px var(--tg-glow25)' }}>
                             <div className="flex justify-between items-start">
                                 <span className="text-[8px] font-bold tracking-[0.28em]" style={{ fontFamily: FONT_PX, color: PAPER.dim }}>OBSERVATION ✦</span>
-                                <button onClick={() => setObservation('')} className="px-1 -mt-0.5" style={{ color: PAPER.dim }}>×</button>
+                                <button onClick={() => setObservation('')} className="relative before:absolute before:-inset-x-3 before:-inset-y-2.5 before:content-[''] px-1 -mt-0.5" style={{ color: PAPER.dim }}>×</button>
                             </div>
-                            <p className="text-[11px] leading-relaxed mt-0.5" style={{ fontFamily: FONT_CN, color: PAPER.hi }}>{observation}</p>
+                            <p className="text-xs leading-relaxed mt-0.5" style={{ fontFamily: FONT_CN, color: PAPER.hi }}>{observation}</p>
                         </div>
                     )}
 
                     {/* ===== 五键 dock（高级细线双语版，参考稿）：约会 / 聊天 / 全部(星徽) / 记忆 / 设置 ===== */}
-                    <div data-pet-ledge="" className="absolute inset-x-4 z-[40]" style={{ bottom: 'calc(var(--safe-bottom, 0px) + 0.9rem)' }}>
+                    <div data-pet-ledge="" className="absolute left-[max(1rem,var(--safe-left,0px))] right-[max(1rem,var(--safe-right,0px))] z-[40]" style={{ bottom: 'calc(var(--safe-bottom, 0px) + 0.9rem)' }}>
                         <div className="relative rounded-[1.7rem] px-4 pt-2.5 pb-2 flex items-end justify-between"
                             style={{ background: PAL.card, border: `1.5px solid ${PAL.frameSoft}`, boxShadow: '0 8px 22px var(--tg-glow35)' }}>
                             <div className="absolute inset-[4px] rounded-[1.45rem] pointer-events-none" style={{ border: '1px solid var(--tg-frame-a22)' }} />
@@ -1274,13 +1225,13 @@ const TamagotchiHome: React.FC = () => {
             )}
 
             {/* ===== 日程详细演绎（小剧场）：偷看某个时段，调 API 演一段角色行为 ===== */}
-            {theater && char && createPortal(
+            {theaterSlot && char && createPortal(
                 <TheaterPlayer
                     character={char}
-                    slot={theater.schedule.slots[theater.slotIndex] || null}
-                    lines={theater.schedule.slots[theater.slotIndex]?.theater?.lines || null}
-                    isGenerating={theaterGenerating}
-                    onReplay={() => runTheater(theater.slotIndex, true)}
+                    slot={theaterSlot}
+                    lines={theaterSlot.theater?.lines || null}
+                    generation={theaterGeneration}
+                    onReplay={() => runTheater(theaterSlot, true)}
                     onClose={() => setTheater(null)}
                 />,
                 document.body,
@@ -1288,11 +1239,11 @@ const TamagotchiHome: React.FC = () => {
 
             {/* ===== 全部应用抽屉（逃生舱口：外观 / 全部 App 都在这） ===== */}
             {drawerOpen && (
-                <div className="absolute inset-0 z-40 flex flex-col animate-fade-in" style={{ background: 'var(--tg-drawer)' }} onClick={() => setDrawerOpen(false)}>
+                <div className="sully-side-inset absolute inset-0 z-40 flex flex-col animate-fade-in" style={{ background: 'var(--tg-drawer)' }} onClick={() => setDrawerOpen(false)}>
                     <div className="flex items-center justify-between px-6" style={{ paddingTop: 'calc(var(--chrome-top, var(--safe-top, 0px)) + 1.25rem)', paddingBottom: '0.5rem' }}>
                         <h2 className="text-lg tracking-wide" style={{ fontFamily: FONT_CN, color: PAL.ink }}>全部应用</h2>
                         <button onClick={(e) => { e.stopPropagation(); setDrawerOpen(false); }} aria-label="关闭"
-                            className="w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
+                            className="relative before:absolute before:-inset-[3.5px] before:content-[''] w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
                             style={{ background: PAL.cardHi, border: `1.5px solid ${PAL.frameSoft}` }}>
                             <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: PAL.ink }}><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
                         </button>

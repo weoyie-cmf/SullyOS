@@ -76,14 +76,14 @@ it('deleting the original default user preserves the shared pool, catalog and an
 
 it('keeps local data on partial cloud failure and resumes only unfinished retirements', async () => {
     await commitSpaceRows(await openSpaceDB('u_delete'), { characters: [{ id: 'second', name: 'second' }] });
-    vi.mocked(retireCloudCharacter).mockResolvedValueOnce({ status: 'accepted', operationId: 'op', completed: false }).mockResolvedValueOnce({ status: 'failed', detail: 'offline' });
+    vi.mocked(retireCloudCharacter).mockResolvedValueOnce({ status: 'accepted', completed: false }).mockResolvedValueOnce({ status: 'failed', detail: 'offline' });
     await expect(deleteUserSpace('u_delete')).rejects.toThrow('本地存档已保留');
     expect(await readSpaceStore(await openSpaceDB('u_delete'), 'characters')).toHaveLength(2);
     expect(isUserSpaceDeleting('u_delete')).toBe(true);
     expect(() => selectUserSpace('u_delete')).toThrow('正在删除');
     expect(await findCharacterSpace('char_u_delete')).toBeNull();
     await expect(inheritSpaceCharacters('u_delete', ['char_u_delete'])).rejects.toThrow('正在删除');
-    vi.mocked(retireCloudCharacter).mockClear().mockResolvedValue({ status: 'accepted', operationId: 'op2', completed: true });
+    vi.mocked(retireCloudCharacter).mockClear().mockResolvedValue({ status: 'accepted', completed: true });
     expect((await deleteUserSpace('u_delete')).cloudPending).toBe(true);
     expect(retireCloudCharacter).toHaveBeenCalledTimes(1);
     expect(vi.mocked(retireCloudCharacter).mock.calls[0][0].id).toBe('second');
@@ -125,11 +125,64 @@ it('commits deletion before asset GC and never re-tombstones a backup restored d
     await DB.putBlobAsset('b_shared', new Blob(['shared']));
     let release!: () => void, started!: () => void;
     const entered = new Promise<void>(resolve => { started = resolve; });
-    vi.spyOn(DB, 'deleteBlobAsset').mockImplementationOnce(async () => { started(); await new Promise<void>(resolve => { release = resolve; }); });
+    vi.spyOn(DB, 'deleteUnreferencedBlobAssets').mockImplementationOnce(async () => { started(); await new Promise<void>(resolve => { release = resolve; }); return []; });
     const deleting = deleteUserSpace('u_delete'); await entered;
     expect(listUserSpaces().some(s => s.id === 'u_delete')).toBe(false);
-    expect(JSON.parse(localStorage.getItem(SPACE_DELETIONS_KEY)!).u_delete).toEqual({ characters: [], retired: {}, assets: [], done: true });
+    expect(JSON.parse(localStorage.getItem(SPACE_DELETIONS_KEY)!).u_delete).toEqual({ characters: [], retired: {}, assets: ['b_shared'], done: true });
     prepareUserSpaceRestore('u_delete', true);
     release(); await deleting;
     expect(isUserSpaceDeleting('u_delete')).toBe(false);
+});
+
+it('checks every stored picture of the deleted user in a single pass over the remaining data', async () => {
+    const reads = async (pictures: number) => {
+        await commitSpaceRows(await openSpaceDB('u_delete'), { gallery: Array.from({ length: pictures }, (_, i) => ({ id: `p${i}`, url: `blobref:b_many_${i}` })) }, true);
+        for (let i = 0; i < pictures; i++) await DB.putBlobAsset(`b_many_${i}`, new Blob([`picture ${i}`]));
+        const transaction = vi.spyOn(Object.getPrototypeOf(await openSpaceDB('u_keep')), 'transaction');
+        expect(await deleteUserSpace('u_delete')).toEqual({ cloudPending: false, assetsRetained: false });
+        // 日记表只有核对引用时才读
+        const count = transaction.mock.calls.filter(([tables]) => tables === 'diaries').length;
+        transaction.mockRestore();
+        for (let i = 0; i < pictures; i++) expect(await DB.getBlobAsset(`b_many_${i}`)).toBeNull();
+        return count;
+    };
+    const one = await reads(1);
+    localStorage.removeItem(SPACE_DELETIONS_KEY);
+    saveUserSpaces([{ id: 'default', name: '原用户' }, { id: 'u_keep', name: '当前用户' }, { id: 'u_delete', name: '待删用户' }]);
+    expect(await reads(20)).toBe(one);
+});
+
+it('reports retained pictures and logs the reason when the final cleanup fails', async () => {
+    await DB.putBlobAsset('b_private', new Blob(['private']));
+    await commitSpaceRows(await openSpaceDB('u_delete'), { gallery: [{ id: 'private', url: 'blobref:b_private' }] });
+    const failure = new Error('scan failed'), warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(DB, 'deleteUnreferencedBlobAssets').mockRejectedValueOnce(failure);
+    expect(await deleteUserSpace('u_delete')).toEqual({ cloudPending: false, assetsRetained: true });
+    expect(listUserSpaces().some(s => s.id === 'u_delete')).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('blob_assets'), failure);
+    expect(await DB.getBlobAsset('b_private')).not.toBeNull();
+    // 清单留在删除记录里，下次删除别的用户时一并清掉，清完清单也空了。
+    await createUserSpace('另一位');
+    const other = listUserSpaces().find(s => s.name === '另一位')!;
+    expect(await deleteUserSpace(other.id)).toEqual({ cloudPending: false, assetsRetained: false });
+    expect(await DB.getBlobAsset('b_private')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(SPACE_DELETIONS_KEY)!).u_delete).toEqual({ characters: [], retired: {}, assets: [], done: true });
+});
+
+it('collects the pictures of the deleted user without searching each record once per stored picture', async () => {
+    for (let i = 0; i < 40; i++) await DB.putBlobAsset(`b_pool_${i}`, new Blob([`pool ${i}`]));
+    await DB.putBlobAsset('video-avatar-own', new Blob(['model']));
+    await commitSpaceRows(await openSpaceDB('u_delete'), {
+        messages: Array.from({ length: 50 }, (_, i) => ({ id: 100 + i, charId: 'char_u_delete', content: `第 ${i} 条` })),
+        gallery: [{ id: 'g', url: 'blobref:b_pool_7' }], vr_letters: [{ id: 'v', assetId: 'video-avatar-own' }],
+    });
+    const searches = vi.spyOn(String.prototype, 'includes');
+    await deleteUserSpace('u_delete');
+    // 逐个搜索时，每条消息都要为 40 张图各搜一遍。
+    const perPicture = searches.mock.calls.filter(([text]) => typeof text === 'string' && text.startsWith('b_pool_')).length;
+    searches.mockRestore();
+    expect(perPicture).toBeLessThan(600);
+    expect(await DB.getBlobAsset('b_pool_7')).toBeNull();
+    expect(await DB.getBlobAsset('video-avatar-own')).toBeNull();
+    expect(await DB.getBlobAsset('b_pool_8')).not.toBeNull();
 });

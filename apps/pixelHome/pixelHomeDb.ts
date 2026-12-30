@@ -7,7 +7,6 @@
  */
 
 import type { PixelAsset, PixelRoomLayout, PixelHomeState } from './types';
-import type { MemoryRoom } from '../../utils/memoryPalace/types';
 import { ROOM_SLOTS, DEFAULT_ROOM_COLORS, ALL_ROOMS } from './roomTemplates';
 import type { PlacedFurniture } from './types';
 import { openDB } from '../../utils/db';
@@ -20,7 +19,14 @@ import { openDB } from '../../utils/db';
 const STORE_ASSETS = 'pixel_home_assets';
 const STORE_LAYOUTS = 'pixel_home_layouts';
 
+/** 角色的像素形象搭配和像素小屋主题，存在 assets 表。 */
+export const pixelCharKey = (charId: string) => `pixel_char_${charId}`;
+export const pixelHomeThemeKey = (charId: string) => `pixel_home_theme_${charId}`;
+
 // ─── 资产 CRUD ──────────────────────────────────────
+
+/** 随预设导入的素材自带的标签。素材卡片上不显示（几乎每件都有，占掉唯一的一行），编辑面板里照常列出 */
+export const PRESET_ASSET_TAG = 'default';
 
 export const PixelAssetDB = {
   async save(asset: PixelAsset): Promise<void> {
@@ -30,6 +36,26 @@ export const PixelAssetDB = {
     return new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+    });
+  },
+
+  /** 读最新一份再改，同一事务写回：改名和加标签连着发生时，后一次不会用旧内容盖掉前一次。change 返回 null 表示不用改。返回是否写入。 */
+  async update(id: string, change: (asset: PixelAsset) => PixelAsset | null): Promise<boolean> {
+    const db = await openDB();
+    const tx = db.transaction(STORE_ASSETS, 'readwrite');
+    const store = tx.objectStore(STORE_ASSETS);
+    const req = store.get(id);
+    let written = false;
+    req.onsuccess = () => {
+      const next = req.result ? change(req.result) : null;
+      if (!next) return;
+      store.put(next);
+      written = true;
+    };
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve(written);
+      // 只听 abort：error 事件先到，那时 tx.error 还是空的，会丢掉原因
+      tx.onabort = () => reject(tx.error ?? new Error('像素素材保存中断'));
     });
   },
 
@@ -50,16 +76,6 @@ export const PixelAssetDB = {
     const req = tx.objectStore(STORE_ASSETS).getAll();
     return new Promise((resolve, reject) => {
       req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error);
-    });
-  },
-
-  async getById(id: string): Promise<PixelAsset | undefined> {
-    const db = await openDB();
-    const tx = db.transaction(STORE_ASSETS, 'readonly');
-    const req = tx.objectStore(STORE_ASSETS).get(id);
-    return new Promise((resolve, reject) => {
-      req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
   },
@@ -85,16 +101,6 @@ export const PixelLayoutDB = {
     return new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
-    });
-  },
-
-  async get(charId: string, roomId: MemoryRoom): Promise<PixelRoomLayout | undefined> {
-    const db = await openDB();
-    const tx = db.transaction(STORE_LAYOUTS, 'readonly');
-    const req = tx.objectStore(STORE_LAYOUTS).get([charId, roomId]);
-    return new Promise((resolve, reject) => {
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
     });
   },
 
@@ -166,7 +172,7 @@ async function trySeedDefaultHome(charId: string): Promise<boolean> {
         ...a,
         originalImage: a.pixelImage,
         createdAt: Date.now(),
-        tags: ['default'],
+        tags: [PRESET_ASSET_TAG],
       }));
     if (toSave.length > 0) await PixelAssetDB.saveBatch(toSave);
   }
@@ -178,7 +184,6 @@ async function trySeedDefaultHome(charId: string): Promise<boolean> {
     furniture: r.furniture || [],
     wallColor: r.wallColor,
     floorColor: r.floorColor,
-    ambiance: r.ambiance,
     wallFillMode: r.wallFillMode,
     wallOffsetX: r.wallOffsetX,
     wallOffsetY: r.wallOffsetY,
@@ -228,7 +233,6 @@ export async function getOrCreateHomeState(charId: string): Promise<PixelHomeSta
     return {
       charId,
       rooms: existing,
-      lastLLMDecoration: 0,
     };
   }
 
@@ -256,7 +260,6 @@ export async function getOrCreateHomeState(charId: string): Promise<PixelHomeSta
       furniture,
       wallColor: colors.wall,
       floorColor: colors.floor,
-      ambiance: '',
       lastUpdatedAt: Date.now(),
       lastDecoratedBy: 'character' as const,
     };
@@ -271,6 +274,5 @@ export async function getOrCreateHomeState(charId: string): Promise<PixelHomeSta
   return {
     charId,
     rooms: allRooms,
-    lastLLMDecoration: 0,
   };
 }

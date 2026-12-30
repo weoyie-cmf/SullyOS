@@ -27,8 +27,6 @@ export interface ParsedPsdPart {
     tintable: boolean;
     /** 部件本体（透明 PNG data URL，画布尺寸） */
     src: string;
-    /** @deprecated 旧「正片叠底=投影层」机制的产物，新导入不再产出；字段保留仅为下游类型兼容。 */
-    shadowSrc?: string;
     warnings: string[];
 }
 
@@ -36,8 +34,6 @@ export interface PsdImportResult {
     parts: ParsedPsdPart[];
     /** 全局提示（画布尺寸不对之类） */
     warnings: string[];
-    docWidth: number;
-    docHeight: number;
 }
 
 /** 类目别名 → key（与 character_creator.html 的 PARTS key 对应） */
@@ -140,7 +136,7 @@ export async function parseCreatorPsd(buffer: ArrayBuffer): Promise<PsdImportRes
     const psd = readPsd(buffer, { skipThumbnail: true, skipCompositeImageData: true });
     const W = psd.width, H = psd.height;
     const warnings: string[] = [];
-    if (W !== H) warnings.push(`画布 ${W}×${H} 不是正方形，会和现有素材（472×472）错位`);
+    if (W !== H) warnings.push(`画布 ${W}×${H} 不是正方形，将与现有素材（472×472）错位`);
     else if (W !== TARGET) warnings.push(`画布 ${W}×${H}（现有素材是 472×472，按比例缩放对齐，锚点一致即可）`);
     const scale = W > MAX_OUT ? TARGET / W : 1;
 
@@ -154,7 +150,7 @@ export async function parseCreatorPsd(buffer: ArrayBuffer): Promise<PsdImportRes
             const groupParsed = parseLayerName(top.name || ''); // 取类目 + 可能的组级 tint
             const catKey = groupParsed.categoryKey;
             if (!catKey) {
-                warnings.push(`组「${top.name || '?'}」没识别出类目，组内部件需在面板手动选类目`);
+                warnings.push(`组「${top.name || '?'}」未识别出类目，组内部件需在面板中手动选择类目`);
             }
             let made = 0;
             for (const child of top.children) {
@@ -179,7 +175,7 @@ export async function parseCreatorPsd(buffer: ArrayBuffer): Promise<PsdImportRes
                 });
                 made++;
             }
-            if (!made) warnings.push(`组「${top.name || '?'}」里没有可用图层`);
+            if (!made) warnings.push(`组「${top.name || '?'}」中没有可用图层`);
         } else {
             // —— 顶层散图层 = 一个部件（类目从自己名字猜）——
             if (!top.canvas) continue;
@@ -200,6 +196,6 @@ export async function parseCreatorPsd(buffer: ArrayBuffer): Promise<PsdImportRes
         }
     }
 
-    if (!parts.length) warnings.push('没解析出任何部件：确认结构是"顶层组=类目，组内每个图层=一个部件"');
-    return { parts, warnings, docWidth: W, docHeight: H };
+    if (!parts.length) warnings.push('未解析出任何部件：请确认结构为"顶层组=类目，组内每个图层=一个部件"');
+    return { parts, warnings };
 }

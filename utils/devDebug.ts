@@ -33,7 +33,7 @@ export const DEV_DEBUG_CAPTURE_CATEGORIES: DevDebugCaptureCategoryMeta[] = [
     {
         key: 'lifecycle',
         title: '前后台',
-        detail: '页面前后台 / 焦点 / 网络状态变化（visibilitychange、focus/blur、pagehide/pageshow、online/offline、freeze/resume），用来跟 api 类对时间线，判断请求失败是不是切后台导致的。',
+        detail: '页面前后台 / 焦点 / 网络状态变化（visibilitychange、focus/blur、pagehide/pageshow、online/offline、freeze/resume），用于与 api 类对照时间线，判断请求失败是否由切换后台导致。',
     },
     {
         key: 'memory-palace',
@@ -75,6 +75,8 @@ export interface DevDebugFlags {
      * 纯观察不改行为，所以不计进浮球的「生效开关数」红点——它自己就有个可见的角标。
      */
     amsg2Panel: boolean;
+    /** 年度报告按已开放处理；没有正式分位点表时用示例表（docs/year-review.md「提前预览」）。 */
+    yearReviewPreview: boolean;
 }
 
 export interface DevDebugLogEntry {
@@ -111,6 +113,7 @@ export const DEFAULT_DEV_DEBUG_FLAGS: DevDebugFlags = {
     captureLogs: [],
     exposeLogDetail: false,
     amsg2Panel: false,
+    yearReviewPreview: false,
 };
 
 const MAX_LOG_ENTRIES = 100;
@@ -167,6 +170,7 @@ function normalizeFlags(value: unknown): DevDebugFlags {
         captureLogs,
         exposeLogDetail: source.exposeLogDetail === true,
         amsg2Panel: source.amsg2Panel === true,
+        yearReviewPreview: source.yearReviewPreview === true,
     };
 }
 
@@ -252,10 +256,6 @@ export function writeDevDebugFlags(flags: DevDebugFlags): DevDebugFlags {
     return next;
 }
 
-export function updateDevDebugFlags(updater: (flags: DevDebugFlags) => DevDebugFlags): DevDebugFlags {
-    return writeDevDebugFlags(updater(readDevDebugFlags()));
-}
-
 export function subscribeDevDebugFlags(listener: (flags: DevDebugFlags) => void): () => void {
     if (typeof window === 'undefined') return () => {};
 
@@ -286,6 +286,10 @@ export function isEmotionEvalSkipped(): boolean {
 
 export function isHomeSecretRollForced(): boolean {
     return readDevDebugFlags().forceHomeSecretRoll;
+}
+
+export function isYearReviewPreviewForced(): boolean {
+    return readDevDebugFlags().yearReviewPreview;
 }
 
 export function isSystemMessageMergeEnabled(): boolean {
@@ -402,29 +406,22 @@ function persistLog(entries: DevDebugLogEntry[]): void {
     emitLogChange(entries);
 }
 
-/** 读取捕获日志；传 category 只取该类，不传取全部。 */
-export function readDevDebugLog(category?: DevDebugCaptureCategory): DevDebugLogEntry[] {
-    const all = [...readPersistedLog()];
-    return category ? all.filter((entry) => entry.category === category) : all;
+/** 读取捕获日志。 */
+export function readDevDebugLog(): DevDebugLogEntry[] {
+    return [...readPersistedLog()];
 }
 
-/** 清空日志；传 categories 只清这几类，不传清全部。 */
-export function clearDevDebugLog(categories?: DevDebugCaptureCategory[]): void {
-    if (!categories || categories.length === 0) {
-        memoryLog = [];
-        if (canUseDevDebugStorage()) {
-            try {
-                window.localStorage.removeItem(getScopedStorageKey(DEV_DEBUG_LOG_STORAGE_KEY));
-            } catch {
-                // ignore
-            }
+/** 清空日志。 */
+export function clearDevDebugLog(): void {
+    memoryLog = [];
+    if (canUseDevDebugStorage()) {
+        try {
+            window.localStorage.removeItem(getScopedStorageKey(DEV_DEBUG_LOG_STORAGE_KEY));
+        } catch {
+            // ignore
         }
-        emitLogChange([]);
-        return;
     }
-
-    const remaining = readPersistedLog().filter((entry) => !categories.includes(entry.category));
-    persistLog(remaining);
+    emitLogChange([]);
 }
 
 /**
@@ -609,11 +606,11 @@ export function makeDebugLogger(category: DevDebugCaptureCategory, tagPrefix: st
 }
 
 /**
- * 把捕获日志格式化成可复制 / 可下载的 JSON 文本；传 category 只导该类，无日志返回空串。
+ * 把捕获日志格式化成可复制 / 可下载的 JSON 文本；无日志返回空串。
  * 折叠在写入层就做完了，这里直接吐存的内容；带 `collapsed` 的条目即抓取时没开 exposeLogDetail。
  */
-export function formatDevDebugLog(category?: DevDebugCaptureCategory): string {
-    const entries = readDevDebugLog(category);
+export function formatDevDebugLog(): string {
+    const entries = readDevDebugLog();
     if (entries.length === 0) return '';
 
     const hasCollapsed = entries.some((entry) => entry.collapsed);
@@ -624,7 +621,7 @@ export function formatDevDebugLog(category?: DevDebugCaptureCategory): string {
             commit: typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'unknown',
         },
         ...(hasCollapsed
-            ? { note: '部分条目抓取时已折叠 messages 聊天历史（整组替换成一句计数）；想要完整内容请先在面板开「记录完整内容」再复现。' }
+            ? { note: '部分条目抓取时已折叠 messages 聊天历史（整组替换成一句计数）；如需完整内容，请先在面板中开启「记录完整内容」再复现。' }
             : {}),
         entries,
     }, null, 2);

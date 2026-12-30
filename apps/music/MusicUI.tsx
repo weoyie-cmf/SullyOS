@@ -16,16 +16,15 @@ export const C = {
   bg:       '#fbfbff',       // 几乎纯白 (一抹紫灰)
   bgDeep:   '#f3f1fa',       // 轻雾紫
   bgTint:   '#ebe9f5',       // 最深层也只是浅紫雾
-  primary:  '#807c9d',       // 淡紫调灰 — 比深紫更柔，饱和度更低
+  primary:  '#6c678e',       // 淡紫调灰 — 比深紫更柔，饱和度更低
   accent:   '#b3a8ce',       // 淡紫
   soft:     '#e0d9f0',       // secondary container — 紫雾
   glow:     '#cdc6e9',       // 发光淡紫
   sakura:   '#f4c2cf',       // 樱花粉 (装饰)
   lavender: '#cfc3e8',       // 薰衣草 (装饰)
-  surface:  'rgba(255,255,255,0.65)',
   glass:    'rgba(255,255,255,0.35)',
   text:     '#22232a',       // 正文
-  muted:    '#7c779a',       // 弱文字 (紫调)
+  muted:    '#6b6688',       // 弱文字 (紫调)
   faint:    '#bcb8cc',       // 超弱
   vip:      '#d4a06a',       // VIP
   danger:   '#ba1a1a',
@@ -41,11 +40,9 @@ const injectStyles = () => {
 @keyframes shizuku-float{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-18px) scale(1.08)}}
 @keyframes shizuku-drift{0%{transform:translateX(0) translateY(0) rotate(0deg)}25%{transform:translateX(12px) translateY(-10px) rotate(5deg)}50%{transform:translateX(-6px) translateY(-20px) rotate(-3deg)}75%{transform:translateX(8px) translateY(-8px) rotate(4deg)}100%{transform:translateX(0) translateY(0) rotate(0deg)}}
 @keyframes shizuku-twinkle{0%,100%{opacity:.3;transform:scale(.8)}50%{opacity:.9;transform:scale(1.2)}}
-@keyframes shizuku-ripple{0%{transform:scale(0);opacity:.6}100%{transform:scale(4);opacity:0}}
 @keyframes shizuku-glow{0%,100%{box-shadow:0 0 15px ${C.glow}30,0 0 40px ${C.glow}10}50%{box-shadow:0 0 25px ${C.glow}50,0 0 60px ${C.glow}20}}
 @keyframes shizuku-vinyl{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @keyframes shizuku-shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
-@keyframes shizuku-drop{0%{transform:translateY(-30px) scale(0);opacity:0}40%{opacity:.7}100%{transform:translateY(100vh) scale(1);opacity:0}}
 .shizuku-glass{background:rgba(255,255,255,0.22);backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);border:1px solid rgba(255,255,255,0.35)}
 .shizuku-glass-strong{background:rgba(255,255,255,0.45);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);border:1px solid rgba(255,255,255,0.5)}
 .shizuku-scrollbar::-webkit-scrollbar{width:3px}
@@ -97,13 +94,13 @@ export const MizuHeader: React.FC<{
   onClose?: () => void;
   right?: React.ReactNode;
 }> = ({ title, onBack, onClose, right }) => (
-  <div className="flex items-center justify-between px-4 h-12 shrink-0 shizuku-glass-strong relative z-20"
+  <div className="sully-side-bleed flex items-center justify-between px-4 h-12 shrink-0 shizuku-glass-strong relative z-20"
     style={{ borderBottom: `1px solid rgba(255,255,255,0.3)`, paddingTop: 'var(--chrome-top)', boxSizing: 'content-box' }}>
     {onBack ? (
       <div style={{ color: C.primary }}><BackButton onClick={onBack} /></div>
     ) : (
       <button
-        className="w-8 h-8 flex items-center justify-center rounded-full transition-all"
+        className="relative before:absolute before:-inset-1 before:content-[''] w-8 h-8 flex items-center justify-center rounded-full transition-all"
         style={{ color: C.primary }}
         onClick={onClose}
         aria-label="关闭"
@@ -138,7 +135,7 @@ export const SearchBar: React.FC<{
       <input
         className="flex-1 bg-transparent outline-none text-sm placeholder:italic"
         style={{ color: C.text }}
-        placeholder="搜一首想听的歌..."
+        placeholder="搜索想听的歌曲..."
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') onSearch(); }}
@@ -222,14 +219,14 @@ export const SongRow: React.FC<{
     <div className="flex-1 min-w-0 text-left">
       <div className="flex items-center gap-1.5 text-sm truncate" style={{ color: C.text }}>
         {isVip && (
-          <span className="text-[8px] px-1.5 py-[1px] rounded-full text-white font-medium shrink-0"
+          <span className="text-[10px] px-1.5 py-[1px] rounded-full text-[#4a2e0d] font-medium shrink-0"
             style={{ background: `linear-gradient(135deg, ${C.vip}, #e0b88a)`, letterSpacing: '0.05em' }}>VIP</span>
         )}
         <span className="truncate font-normal">{name}</span>
       </div>
       <div className="text-[11px] truncate mt-0.5" style={{ color: C.muted }}>{artists} · {album}</div>
     </div>
-    <div className="text-[10px] shrink-0 tabular-nums" style={{ color: C.faint }}>{duration}</div>
+    <div className="text-[11px] shrink-0 tabular-nums" style={{ color: C.muted }}>{duration}</div>
   </button>
   );
 };
@@ -305,7 +302,7 @@ const TogetherHeader: React.FC<{
         </div>
         <TinyAvatar avatar={main?.avatar} name={main?.name || ''} size={30} ring={C.sakura} />
         {extraCount > 0 && (
-          <span className="ml-0.5 text-[9px] px-1.5 py-0.5 rounded-full"
+          <span className="ml-0.5 text-[10px] px-1.5 py-0.5 rounded-full"
             style={{ background: `${C.lavender}33`, color: C.primary, border: `1px solid ${C.lavender}55` }}>
             +{extraCount}
           </span>
@@ -329,8 +326,8 @@ const TogetherHeader: React.FC<{
       {onKick && main && (
         <button
           onClick={(e) => { e.stopPropagation(); onKick(main.id); }}
-          aria-label={`结束和 ${main.name} 的一起听`}
-          className="absolute top-1 right-1.5 p-0.5 rounded-full transition-colors"
+          aria-label={`结束与 ${main.name} 一起听`}
+          className="before:absolute before:-top-1 before:-right-1.5 before:-bottom-[22px] before:-left-5 before:content-[''] absolute top-1 right-1.5 p-0.5 rounded-full transition-colors"
           style={{ color: C.primary, background: 'rgba(255,255,255,0.5)' }}
           title="结束一起听"
         >
@@ -363,7 +360,7 @@ export const MiniPlayer: React.FC<{
   return (
   <div
     onClick={onTap}
-    className="absolute left-3 right-3 bottom-3 z-30 rounded-2xl px-3 py-2.5 cursor-pointer shizuku-glass-strong"
+    className="absolute left-[max(0.75rem,var(--safe-left,0px))] right-[max(0.75rem,var(--safe-right,0px))] bottom-3 z-30 rounded-2xl px-3 py-2.5 cursor-pointer shizuku-glass-strong"
     style={{
       boxShadow: `0 4px 30px ${C.glow}20, 0 1px 0 inset rgba(255,255,255,0.4)`,
       animation: 'shizuku-glow 4s ease-in-out infinite',
@@ -394,27 +391,27 @@ export const MiniPlayer: React.FC<{
       <div className="flex-1 min-w-0 text-left">
         <div className="text-xs font-normal truncate" style={{ color: C.text }}>{name}</div>
         {regenStatus ? (
-          <div className="flex items-center gap-1 text-[10px] truncate" style={{ color: C.primary, fontFamily: 'monospace' }}>
+          <div className="flex items-center gap-1 text-[11px] truncate" style={{ color: C.primary, fontFamily: 'monospace' }}>
             <span>● 重录中 ·</span>
             <span className="truncate" style={{ color: C.muted }}>{regenStatus}</span>
           </div>
         ) : (
-          <div className="text-[10px] truncate" style={{ color: C.muted }}>{artists}</div>
+          <div className="text-[11px] truncate" style={{ color: C.muted }}>{artists}</div>
         )}
       </div>
-      <div className="flex items-center gap-1">
-        <button onClick={(e) => { e.stopPropagation(); onPrev(); }} className="p-1.5 rounded-full transition-colors" style={{ color: C.muted }}><SkipBack size={14} weight="fill" /></button>
+      <div className="flex items-center gap-2.5">
+        <button onClick={(e) => { e.stopPropagation(); onPrev(); }} className="relative before:absolute before:-inset-[5px] before:content-[''] p-1.5 rounded-full transition-colors" style={{ color: C.muted }}><SkipBack size={14} weight="fill" /></button>
         <button onClick={(e) => { e.stopPropagation(); onToggle(); }}
-          className="p-2 rounded-full transition-all"
+          className="relative before:absolute before:-inset-[5px] before:content-[''] p-2 rounded-full transition-all"
           style={{ background: `linear-gradient(135deg, ${C.primary}, ${C.accent})`, boxShadow: `0 2px 10px ${C.primary}30` }}>
           {playing ? <Pause size={14} weight="fill" color="white" /> : <Play size={14} weight="fill" color="white" />}
         </button>
-        <button onClick={(e) => { e.stopPropagation(); onNext(); }} className="p-1.5 rounded-full transition-colors" style={{ color: C.muted }}><SkipForward size={14} weight="fill" /></button>
+        <button onClick={(e) => { e.stopPropagation(); onNext(); }} className="relative before:absolute before:-inset-[5px] before:content-[''] p-1.5 rounded-full transition-colors" style={{ color: C.muted }}><SkipForward size={14} weight="fill" /></button>
       </div>
     </div>
     {/* 同款歌单提示 */}
     {(!companions || companions.length === 0) && charsWithSong && charsWithSong.length > 0 && (
-      <div className="mt-1.5 text-[9px] italic truncate" style={{ color: C.muted }}>
+      <div className="mt-1.5 text-xs italic truncate" style={{ color: C.muted }}>
         🎵 {charsWithSong[0].name} 的《{charsWithSong[0].playlistTitle}》里也有
         {charsWithSong.length > 1 && ` · 还有 ${charsWithSong.length - 1} 位`}
       </div>
@@ -479,7 +476,7 @@ export const VinylDisc: React.FC<{
 
     {/* 比特率徽章 (chip) */}
     {bitrate && (
-      <div className="absolute -bottom-2 -right-2 px-2 py-0.5 rounded-sm text-[9px] tracking-[0.2em] shizuku-glass-strong"
+      <div className="absolute -bottom-2 -right-2 px-2 py-0.5 rounded-sm text-[10px] tracking-[0.2em] shizuku-glass-strong"
         style={{
           color: C.primary,
           fontFamily: `'Space Grotesk', 'SF Mono', monospace`,
@@ -502,8 +499,8 @@ export const VinylDisc: React.FC<{
 };
 
 /* ══════════ 时间 / 元数据 chip ══════════ */
-export const MetaChip: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
-  <span className={`px-2 py-0.5 text-[9px] tracking-[0.15em] ${className}`}
+export const MetaChip: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className="px-2 py-0.5 text-[10px] tracking-[0.15em]"
     style={{
       color: C.primary,
       background: 'rgba(255,255,255,0.55)',
@@ -514,7 +511,7 @@ export const MetaChip: React.FC<{ children: React.ReactNode; className?: string 
   </span>
 );
 
-/* ══════════ 子操作行 (Like / Sync / Loop / Add) ══════════ */
+/* ══════════ 子操作行 (Like / Sync / Loop) ══════════ */
 export type SubPlayMode = 'loop' | 'single' | 'shuffle';
 export const SubActions: React.FC<{
   onLike?: () => void;
@@ -526,14 +523,12 @@ export const SubActions: React.FC<{
   showDownload?: boolean;
   playMode?: SubPlayMode;
   onCyclePlayMode?: () => void;    // 循环模式切换
-  onAdd?: () => void;
-}> = ({ onLike, liked, likeStatus = 'ready', onSync, showSync, onDownload, showDownload, playMode = 'loop', onCyclePlayMode, onAdd }) => {
+}> = ({ onLike, liked, likeStatus = 'ready', onSync, showSync, onDownload, showDownload, playMode = 'loop', onCyclePlayMode }) => {
   const Item = ({ icon, label, onClick, active }: { icon: React.ReactNode; label: string; onClick?: () => void; active?: boolean }) => (
     <button onClick={onClick} disabled={!onClick}
-      className="flex flex-col items-center gap-1 transition-opacity active:scale-95"
-      style={{ opacity: active ? 1 : 0.5 }}>
-      <div className="flex items-center justify-center w-8 h-8">{icon}</div>
-      <span className="text-[8px] uppercase tracking-[0.15em]"
+      className="flex flex-col items-center gap-1 min-w-[40px] active:scale-95">
+      <div className="flex items-center justify-center w-8 h-8 transition-opacity" style={{ opacity: active ? 1 : 0.6 }}>{icon}</div>
+      <span className="text-[10px] uppercase tracking-[0.15em]"
         style={{ color: C.primary, fontFamily: `'Space Grotesk', 'SF Mono', monospace` }}>{label}</span>
     </button>
   );
@@ -573,11 +568,6 @@ export const SubActions: React.FC<{
       <path d="M7 20l-3-3 3-3" /><path d="M4 17h12a4 4 0 0 0 4-4v0" />
     </svg>
   );
-  const addSvg = (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.primary} strokeWidth="1.5">
-      <path d="M3 6h13M3 12h13M3 18h9M17 15v6M14 18h6" />
-    </svg>
-  );
   const downloadSvg = (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.primary} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 4v12" />
@@ -595,7 +585,6 @@ export const SubActions: React.FC<{
       {showSync && onSync && <Item onClick={onSync} active label="对轴" icon={syncSvg} />}
       {showDownload && onDownload && <Item onClick={onDownload} active label="保存" icon={downloadSvg} />}
       {onCyclePlayMode && <Item onClick={onCyclePlayMode} active={playMode !== 'loop'} label={playModeLabel[playMode]} icon={loopSvg} />}
-      {onAdd && <Item onClick={onAdd} label="添加" icon={addSvg} />}
     </div>
   );
 };
@@ -610,7 +599,7 @@ export const GlassProgress: React.FC<{
   const pct = duration ? (progress / duration) * 100 : 0;
   return (
     <div className="w-full">
-      <div className="relative h-[6px] rounded-full cursor-pointer shizuku-glass"
+      <div className="before:absolute before:inset-x-0 before:-top-1 before:-bottom-4 before:content-[''] relative h-[6px] rounded-full cursor-pointer shizuku-glass"
         style={{ boxShadow: `inset 0 1px 3px rgba(0,0,0,0.06)` }}
         onClick={(e) => {
           const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
@@ -634,8 +623,8 @@ export const GlassProgress: React.FC<{
         </div>
       </div>
       <div className="flex justify-between mt-1.5 px-0.5">
-        <span className="text-[9px] tracking-wider" style={{ color: C.muted, fontFamily: 'monospace' }}>{fmtTime(progress)}</span>
-        <span className="text-[9px] tracking-wider" style={{ color: C.muted, fontFamily: 'monospace' }}>{fmtTime(duration)}</span>
+        <span className="text-[11px] tracking-wider" style={{ color: C.muted, fontFamily: 'monospace' }}>{fmtTime(progress)}</span>
+        <span className="text-[11px] tracking-wider" style={{ color: C.muted, fontFamily: 'monospace' }}>{fmtTime(duration)}</span>
       </div>
     </div>
   );
@@ -649,7 +638,7 @@ export const PlayControls: React.FC<{
   onToggle: () => void;
   onNext: () => void;
 }> = ({ playing, loading, onPrev, onToggle, onNext }) => (
-  <div className="flex items-center justify-center gap-8 mt-3 mb-1">
+  <div className="flex items-center justify-center gap-8 mt-3 mb-1 short:mt-0">
     <button onClick={onPrev} className="p-2 rounded-full transition-all"
       style={{ color: C.muted }}>
       <SkipBack size={22} weight="fill" />

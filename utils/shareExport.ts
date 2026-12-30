@@ -2,8 +2,10 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share, type ShareOptions } from '@capacitor/share';
 import type { RestoredListenerEvent } from '@capacitor/app';
+import { retainBrowserDownload } from './backupArchive';
 import { ANDROID_BACKUP_SHARE_KEY, getBackupReminderState, markBackupDone } from './backupReminder';
 import type { ShareCardOptions } from './pngShare';
+import { stripImageMetadataInText } from './imageMetadata';
 
 export interface ShareOrDownloadOptions {
     /** 有可导入内容的分享入口：打开 PNG 分享卡编辑器，并保留原格式导出。 */
@@ -29,6 +31,8 @@ export interface ShareOrDownloadBlobOptions {
     systemBackup?: boolean;
     /** 网页端明确显示为“下载”的入口跳过 Web Share；原生 App 仍使用系统分享。 */
     preferDownloadOnWeb?: boolean;
+    /** 调用方在自己的界面上提示失败：分享出错只记警告，不再进「查看报错」，免得同一次失败出现两处。 */
+    handlesFailure?: boolean;
 }
 
 const NATIVE_WRITE_CHUNK_SIZE = 3 * 1024 * 1024;
@@ -115,6 +119,7 @@ export async function fetchBlobForShare(sourceUrl: string, fallbackMimeType = 'a
  */
 export async function shareOrDownloadBlob(options: ShareOrDownloadBlobOptions): Promise<'shared' | 'downloaded' | 'cancelled'> {
     const { blob, fileName, shareTitle = fileName, nativeChunked = false, preferDownloadOnWeb = false } = options;
+    const reportFailure = options.handlesFailure ? console.warn : console.error;
     if (!(blob instanceof Blob) || blob.size === 0) throw new Error('文件为空，无法保存');
     if (options.card) {
         const { openShareCardDialog } = await import('../components/share/ShareCardDialog');
@@ -147,9 +152,9 @@ export async function shareOrDownloadBlob(options: ShareOrDownloadBlobOptions): 
             await shareNativeFile({ title: shareTitle, files: [uriResult.uri] }, options.systemBackup);
             return 'shared';
         } catch (error: any) {
-            // 系统备份拉起分享面板就算交出：Android 插件对弹窗式的保存/发送也报 Share canceled，和关掉面板分不出来。
+            // 原生壳的系统备份拉起分享面板就算交出：Android 插件对弹窗式的保存/发送也报 Share canceled，和关掉面板分不出来。
             if (isShareCancelled(error)) return options.systemBackup ? 'shared' : 'cancelled';
-            console.error('Native Blob Share Error', error);
+            reportFailure('Native Blob Share Error', error);
             nativeFailure = error;
             if (nativeChunked) {
                 try { await Filesystem.deleteFile({ path: tempName, directory: Directory.Cache }); } catch { /* best effort */ }
@@ -157,6 +162,7 @@ export async function shareOrDownloadBlob(options: ShareOrDownloadBlobOptions): 
         }
     }
 
+    if (!nativePlatform) retainBrowserDownload(blob);
     try {
         const file = new File([blob], fileName, { type: blob.type || 'application/octet-stream' });
         const canShareFile = typeof navigator !== 'undefined'
@@ -168,10 +174,11 @@ export async function shareOrDownloadBlob(options: ShareOrDownloadBlobOptions): 
             return 'shared';
         }
     } catch (error: any) {
-        if (isShareCancelled(error)) return options.systemBackup ? 'shared' : 'cancelled';
+        // Web Share 只在关掉面板时报 AbortError、选了目标才 resolve，取消分得清，系统备份也照实报取消。
+        if (isShareCancelled(error)) return 'cancelled';
         const expectedPermissionFallback = error?.name === 'NotAllowedError'
             || /permission denied|not allowed|user activation/i.test(String(error?.message || error));
-        if (!expectedPermissionFallback) console.error('Web Blob Share Error', error);
+        if (!expectedPermissionFallback) reportFailure('Web Blob Share Error', error);
     }
 
     // 原生壳绝不能伪装成“浏览器已下载”：WebView 的 a.download 正是最常见的无反应来源。
@@ -179,6 +186,11 @@ export async function shareOrDownloadBlob(options: ShareOrDownloadBlobOptions): 
         throw nativeFailure instanceof Error ? nativeFailure : new Error('无法拉起系统文件分享');
     }
 
+    downloadBlob(blob, fileName);
+    return 'downloaded';
+}
+
+function downloadBlob(blob: Blob, fileName: string): void {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -187,6 +199,39 @@ export async function shareOrDownloadBlob(options: ShareOrDownloadBlobOptions): 
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 一次交出几张图：能分享就合成一次系统分享，不能就逐个下载。大文件走 shareOrDownloadBlob。 */
+export async function shareOrDownloadImages(files: File[], shareTitle: string): Promise<'shared' | 'downloaded' | 'cancelled'> {
+    if (Capacitor.isNativePlatform()) {
+        const uris: string[] = [];
+        for (const file of files) {
+            await Filesystem.writeFile({ path: file.name, data: await blobToBase64(file), directory: Directory.Cache });
+            uris.push((await Filesystem.getUri({ path: file.name, directory: Directory.Cache })).uri);
+        }
+        try {
+            await shareNativeFile({ title: shareTitle, files: uris });
+            return 'shared';
+        } catch (error) {
+            if (isShareCancelled(error)) return 'cancelled';
+            throw error;
+        }
+    }
+    try {
+        if (navigator.canShare?.({ files })) {
+            await navigator.share({ title: shareTitle, files });
+            return 'shared';
+        }
+    } catch (error) {
+        if (isShareCancelled(error)) return 'cancelled';
+        // Chromium 一次最多分享 10 个文件、合计 50 MB，超了 canShare 照样返回 true，到 share 才拒绝，这时改成下载
+        console.warn('Web Share Images', error);
+    }
+    for (const file of files) {
+        downloadBlob(file, file.name);
+        // 连着点得太快，有的浏览器只下得到最后一个
+        await new Promise(resolve => setTimeout(resolve, 300));
+    }
     return 'downloaded';
 }
 
@@ -204,7 +249,9 @@ export async function shareOrDownloadBlob(options: ShareOrDownloadBlobOptions): 
 export async function shareOrDownloadFile(options: ShareOrDownloadOptions & { card?: undefined }): Promise<'shared' | 'downloaded'>;
 export async function shareOrDownloadFile(options: ShareOrDownloadOptions): Promise<'shared' | 'downloaded' | 'cancelled'>;
 export async function shareOrDownloadFile(options: ShareOrDownloadOptions): Promise<'shared' | 'downloaded' | 'cancelled'> {
-    const { content, fileName, mimeType = 'application/json', shareTitle = fileName } = options;
+    const { fileName, mimeType = 'application/json', shareTitle = fileName } = options;
+    // 内嵌的图片可能是照片原文件，交出去之前去掉拍摄地点等附带信息（docs/png-sharing.md）
+    const content = await stripImageMetadataInText(options.content);
     if (options.card) return shareOrDownloadBlob({ blob: new Blob([content], { type: mimeType }), fileName, shareTitle, card: options.card });
 
     // 1) 原生平台：写缓存 → 取 URI → 调起系统分享面板。

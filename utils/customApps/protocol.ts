@@ -68,7 +68,17 @@ export type RendererToHost =
   | { t: 'call'; n: number; method: string; args: unknown[]; tap?: true; taps?: number }
   /** 渲染器已经自行终止 Worker。 */
   | { t: 'stopped'; reason: CustomAppStopReason }
-  | { t: 'log'; level: 'log' | 'warn' | 'error'; text: string };
+  | { t: 'log'; level: 'log' | 'warn' | 'error'; text: string }
+  /** 用户点了 App 画的菜单入口，宿主弹出运行页菜单。 */
+  | { t: 'menu' }
+  /** App 的页面上现在有没有菜单入口，变了才发。 */
+  | { t: 'menu-anchor'; present: boolean };
+
+/**
+ * App 画的菜单入口：带这个属性的元素被点按时由渲染器直接告诉主应用，不经 App 的代码，App 卡住也点得开。
+ * 过审的 App 页面上有它时，全屏的系统「⋯」按钮收起（docs/custom-apps.md「运行页」）。
+ */
+export const MENU_ANCHOR_ATTRIBUTE = 'data-sully-menu';
 
 /** 主应用把 MessagePort 交给隔离框时用的消息，外层收到后原样转给内层。 */
 export const PORT_HANDOFF = 'sully-custom-app-port';
@@ -80,7 +90,7 @@ export const HOST_METHODS = [
   'memory.recall', 'memory.daily', 'memory.monthly', 'worldbook.list', 'worldbook.mine', 'calendar.anniversaries',
   'model.generate', 'write', 'launch', 'navigate.chat',
   'images.pick', 'vision.describe', 'speech.speak', 'speech.stop', 'audio.play', 'audio.stop',
-  'widget.set', 'widget.get',
+  'widget.set', 'widget.get', 'network.request', 'status.set',
 ] as const;
 export type HostMethod = (typeof HOST_METHODS)[number];
 
@@ -131,19 +141,25 @@ export const HOST_ERROR_CODES = [
   'unavailable',
   /** 写进记忆宫殿的内容和已有记忆太像，被去重跳过，什么都没写。 */
   'duplicate',
+  // 联网
+  /** 没过审的 App 不能联网，也不能写状态。 */
+  'not_reviewed',
+  /** 连不上、超时、被跨域拦、对方要跳转，或者响应太大。 */
+  'network_failed',
 ] as const;
 export type HostErrorCode = (typeof HOST_ERROR_CODES)[number];
 
 /** 宿主接口的实现用它报错，短码原样回给 App。 */
 export class HostApiError extends Error {
-  constructor(public readonly code: HostErrorCode) {
-    super(code);
+  /** cause 是给宿主界面写明原因用的原始错误，不送进 App：App 只收到 code。 */
+  constructor(public readonly code: HostErrorCode, options?: { cause?: unknown }) {
+    super(code, options);
   }
 }
 
 /** 模型回了空正文、结束原因是达到输出上限（带思考的模型常见：上限全花在了思考上）。对 App 是 output_limit。 */
 export class ModelOutputTruncatedError extends HostApiError {
-  constructor() {
-    super('output_limit');
+  constructor(options?: { cause?: unknown }) {
+    super('output_limit', options);
   }
 }

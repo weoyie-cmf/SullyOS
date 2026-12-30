@@ -2,12 +2,15 @@
 //
 // 见 docs/superpowers/specs/2026-08-09-pwa-custom-icon-design.md
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import NativeAppIconEditor from './NativeAppIconEditor';
 import { isAndroidAppIcon } from '../../utils/nativeAppIcon';
 import { packageHas } from '../../utils/iosPackage';
 import { useOS } from '../../context/OSContext';
 import { useConfirmDialog } from '../../hooks/useConfirmDialog';
+import { FIELD_CLASS } from '../os/fieldStyles';
+import { useCropPicker } from '../os/ImageCropDialog';
+import SegmentedControl from '../os/SegmentedControl';
 import { processImageToBlob } from '../../utils/file';
 import { putImageBlob, useBlobRefUrl } from '../../utils/blobRef';
 import { isStandaloneDisplayMode } from '../../utils/iosStandalone';
@@ -24,8 +27,6 @@ const PwaAppIconEditor: React.FC = () => {
   const [mode, setMode] = useState<Mode>('upload');
   const [urlInput, setUrlInput] = useState('');
   const [processing, setProcessing] = useState(false);
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isStandalone = isStandaloneDisplayMode();
   const customPreviewUrl = useBlobRefUrl(currentValue === PWA_CLASSIC_ICON_VALUE ? undefined : currentValue);
@@ -45,22 +46,15 @@ const PwaAppIconEditor: React.FC = () => {
 
   // ── 上传 ───────────────────────────────────────────────────
 
-  const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const picker = useCropPicker('主屏幕图标', async file => {
     setProcessing(true);
     try {
       const blob = await processImageToBlob(file, { maxWidth: 512, quality: 0.92 });
-      const ref = await putImageBlob(blob);
-      await saveIcon(ref);
-    } catch (err: any) {
-      addToast(err.message || '图片处理失败', 'error');
+      await saveIcon(await putImageBlob(blob));
     } finally {
       setProcessing(false);
-      // 清掉 input 以便再次选同一文件时仍触发 onChange
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-  }, [saveIcon, addToast]);
+  }, { skipTransparent: true });
 
   // ── URL 输入 ───────────────────────────────────────────────
 
@@ -74,7 +68,7 @@ const PwaAppIconEditor: React.FC = () => {
       return;
     }
     if (trimmed.length > 2048) {
-      addToast('链接太长，最多 2048 个字符', 'error');
+      addToast('链接过长，最多 2048 个字符', 'error');
       return;
     }
 
@@ -170,15 +164,7 @@ const PwaAppIconEditor: React.FC = () => {
       {/* 当前图标预览 */}
       <div className="flex items-center gap-4">
         <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-sm bg-slate-100 shrink-0">
-          {previewUrl ? (
-            <img src={previewUrl} className="w-full h-full object-cover" alt="当前 PWA 图标" />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1} stroke="currentColor" className="w-8 h-8 text-slate-300">
-                <path strokeLinecap="round" strokeLinejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0 0 22.5 18.75V5.25A2.25 2.25 0 0 0 20.25 3H3.75A2.25 2.25 0 0 0 1.5 5.25v13.5A2.25 2.25 0 0 0 3.75 21Z" />
-              </svg>
-            </div>
-          )}
+          <img src={previewUrl} className="w-full h-full object-cover" alt="当前 PWA 图标" />
         </div>
         <div className="min-w-0">
           <div className="text-xs text-slate-500">
@@ -187,7 +173,7 @@ const PwaAppIconEditor: React.FC = () => {
           {currentValue && (
             <button
               onClick={() => void handleReset()}
-              className="text-xs text-red-400 hover:text-red-500 mt-1"
+              className="relative before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] text-xs text-red-600 hover:text-red-700 mt-1"
               disabled={processing}
             >
               重置为默认
@@ -197,47 +183,20 @@ const PwaAppIconEditor: React.FC = () => {
       </div>
 
       {/* 模式切换 */}
-      <div className="flex bg-slate-100 rounded-xl p-1 gap-1">
-        <button
-          onClick={() => setMode('upload')}
-          className={`flex-1 py-2 text-xs font-medium rounded-lg transition-colors ${
-            mode === 'upload'
-              ? 'bg-white text-slate-700 shadow-sm'
-              : 'text-slate-400'
-          }`}
-        >
-          上传图片
-        </button>
-        <button
-          onClick={() => setMode('url')}
-          className={`flex-1 py-2 text-xs font-medium rounded-lg transition-colors ${
-            mode === 'url'
-              ? 'bg-white text-slate-700 shadow-sm'
-              : 'text-slate-400'
-          }`}
-        >
-          填入链接
-        </button>
-      </div>
+      <SegmentedControl aria-label="自定义图标来源" value={mode} onChange={setMode}
+        options={[{ value: 'upload', label: '上传图片' }, { value: 'url', label: '填入链接' }]} />
 
       {/* 上传模式 */}
       {mode === 'upload' && (
         <div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handleFileChange}
-          />
           <button
-            onClick={() => fileInputRef.current?.click()}
+            onClick={picker.open}
             disabled={processing}
-            className="w-full py-3 px-4 border-2 border-dashed border-slate-200 rounded-xl text-sm text-slate-400 hover:border-primary hover:text-primary transition-colors disabled:opacity-50"
+            className="w-full py-3 px-4 border-2 border-dashed border-slate-200 rounded-xl text-sm text-slate-500 hover:border-primary hover:text-primary-text transition-colors disabled:opacity-50"
           >
             {processing ? '处理中…' : '点击选择图片'}
           </button>
-          <div className="text-[10px] text-slate-400 mt-1.5 text-center">
+          <div className="text-xs text-slate-500 mt-1.5 text-center">
             支持 PNG / JPEG / WebP，自动缩放到 512px
           </div>
         </div>
@@ -252,19 +211,19 @@ const PwaAppIconEditor: React.FC = () => {
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="https://example.com/icon.png"
-              className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50 focus:border-primary focus:bg-white transition-colors"
+              className={`${FIELD_CLASS} flex-1`}
               disabled={processing}
               onKeyDown={(e) => { if (e.key === 'Enter') handleUrlConfirm(); }}
             />
             <button
               onClick={handleUrlConfirm}
               disabled={processing || !urlInput.trim()}
-              className="px-4 py-2 text-sm font-medium bg-primary text-white rounded-xl disabled:opacity-40 transition-opacity"
+              className="px-4 py-2 text-sm font-medium bg-primary-fill text-on-primary hover:bg-primary-fill-focus rounded-xl disabled:opacity-40 transition-opacity"
             >
               {processing ? '…' : '确认'}
             </button>
           </div>
-          <div className="text-[10px] text-slate-400 text-center">
+          <div className="text-xs text-slate-500 text-center">
             输入图床直链（PNG / JPEG），自动抓取并压缩
           </div>
         </div>
@@ -272,7 +231,7 @@ const PwaAppIconEditor: React.FC = () => {
 
       {/* 环境感知提示 */}
       {isStandalone ? (
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+        <div className="border-t border-slate-100 pt-4 space-y-2">
           <div className="text-sm font-bold text-slate-700">
             主屏图标更新说明
           </div>
@@ -281,20 +240,21 @@ const PwaAppIconEditor: React.FC = () => {
               <strong>功能更新不需要重装。</strong>安卓 Chrome 安装的 PWA 默认图标通常会自动更新，但可能延迟；iPhone / iPad 主屏图标通常需重新添加。自定义上传或切换图标不保证同步到已安装的 App。
             </p>
             <p className="text-slate-600 font-medium">
-              卸载或重新添加可能影响本地数据，尤其是 iOS 的独立存储。不要为换图标直接删 App。
+              卸载或重新添加可能影响本地数据，尤其是 iOS 的独立存储。请勿为更换图标直接删除 App。
             </p>
             <p className="text-red-600 font-bold">
-              如需重新添加，请先到设置导出完整备份，确认文件已保存，再操作并导入。
+              如需重新添加，请先前往「设置」导出完整备份，确认文件已保存后再操作并导入。
             </p>
           </div>
         </div>
       ) : (
-        <div className="rounded-xl bg-blue-50 border border-blue-200 p-3">
-          <div className="text-xs text-blue-600 leading-relaxed">
+        <div className="border-t border-slate-100 pt-4">
+          <div className="text-xs text-slate-500 leading-relaxed">
             这里的选择会用于标签页及下次「添加到主屏幕」。已安装图标能否同步取决于系统；功能更新不需要重装。
           </div>
         </div>
       )}
+      {picker.element}
       {confirmDialog}
     </section>
   );

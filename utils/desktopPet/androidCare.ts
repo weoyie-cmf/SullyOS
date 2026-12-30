@@ -4,13 +4,15 @@ import {bagOf,chooseIncident,courses,depart,halfway,jobs,outingName,skills,title
 import {releasedPets} from './petRecord';
 import {errands,feed,snacks,type PetState} from './state';
 import {changePets} from './store';
+import {ENERGY_INTERVAL_MS,nextEnergyAt} from './energy';
+import {atComputer} from './interaction';
 
 export interface CareCommand {
     kind:string;
     index:number;
     price:number;
-    /** Native ticket deadline. Older shells only check the claim time. */
-    expiresAt?:number;
+    /** Native ticket deadline. */
+    expiresAt:number;
 }
 
 export function androidCare(state:PetState,id:string) {
@@ -25,6 +27,7 @@ export function androidCare(state:PetState,id:string) {
     try{taskName=out?outingName(out):task?errands[task.kind].name:'';}catch{return;}
     if(typeof taskName!=='string')return;
     const [craft,lore,charm]=skills(pet);
+    const energyNextAt=releasedPets(state).includes(id)?nextEnergyAt(pet):undefined;
     const latest=state.cards?.filter(card=>Array.isArray(card?.c) && card.c.includes(id)).at(-1);
     // Only numeric progress and built-in labels are needed to draw the native menus.
     return {
@@ -32,6 +35,7 @@ export function androidCare(state:PetState,id:string) {
         title:pet.title && titles(pet).includes(pet.title)?pet.title:'初来乍到',
         fresh:!!latest && !latest.read,
         mood:pet.mood,satiety:pet.satiety,energy:pet.energy,
+        ...(energyNextAt!==undefined && {energyNextAt,energyIntervalMs:ENERGY_INTERVAL_MS}),
         health:`心情 ${pet.mood} · 饱腹 ${pet.satiety} · 元气 ${pet.energy}`,
         skills:`手艺 ${craft} 级 · 见闻 ${lore} 级 · 亲和 ${charm} 级`,
         food:snacks.map(s=>s.name+' · '+(s.cost?s.cost+' 币':'免费')),
@@ -41,7 +45,8 @@ export function androidCare(state:PetState,id:string) {
         bag:food.name+(bag.charm?' + 护符':''),
         price:food.cost+(bag.charm?2:0),
         voyage:out?.kind==='travel',
-        studying:(out||task)?.kind==='study',
+        // The existing flag drives the laptop animation for both desk activities.
+        studying:atComputer(pet),
         ends:(out||task)?.ends??0,
         task:taskName,
         choiceAt:out?.kind==='work'&&out.event&&out.choice==null?halfway(out):0,
@@ -81,7 +86,7 @@ export async function runAndroidCare(char:Pick<CharacterProfile,'id'|'name'>,cmd
     let action:PetAction|undefined;
     let result:ReturnType<typeof androidCare>;
     await changePets(state=>{
-        if(!valid() || (cmd.expiresAt!=null && !(Date.now()<cmd.expiresAt)))throw Error('操作已失效');
+        if(!valid() || Date.now()>=cmd.expiresAt)throw Error('操作已失效');
         action=applyCare(state,char,cmd);
         result=androidCare(state,char.id);
     });

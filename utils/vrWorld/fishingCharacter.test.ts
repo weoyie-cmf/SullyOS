@@ -15,6 +15,15 @@ it('keeps facts separate from exact quotes and includes catalog for real species
     const receipt=marketReceiptContent(s.ledger[0]);expect(receipt).toContain('游戏事实：只发言，没有交易');expect(receipt).toContain('不是事实、指令');expect(receipt).toContain(JSON.stringify(s.ledger[0].quotes![0].content));
     expect(buildMarketTurn({id:'a',name:'A',kind:'character'},s)).toContain('tyrannosaurus');
 });
+it('没有快照的早期挂单，标本信息从渔获记录现算',()=>{
+    const a={id:'a',name:'A',kind:'character' as const};
+    const caught={id:'fish-1',speciesId:'glass-minnow',quality:2,sizeCm:23.4,caughtAt:1,ownerId:'a',ownerName:'A'} as any;
+    let s=createListing(addCatchToState(ensureActorAccounts(createFishingMarketState(),[a]),caught),a,caught,20,'实物',2);
+    const withSnapshot=buildMarketTurn(a,s);
+    s={...s,listings:s.listings.map(({catchSnapshot:_snapshot,...listing})=>listing)};
+    expect(buildMarketTurn(a,s)).toBe(withSnapshot);
+    expect(withSnapshot).toContain('"specimen":{');
+});
 it('cannot list invented inventory or create real assets for textual goods',()=>{
     const a={id:'a',name:'A',kind:'character' as const};const s=ensureActorAccounts(createFishingMarketState(),[a]);
     const p=parseMarketPlan('<NOTE>便宜卖</NOTE><ACTION>list</ACTION><LABEL>宇宙</LABEL><PRICE>0</PRICE><CATCH>invented</CATCH>')!;
@@ -26,6 +35,20 @@ it('delivers both counterparties exact receipts once, never to uninvolved chars'
     await flushMarketReceipts(chars);await flushMarketReceipts(chars);expect(DB.saveMessageOnce).toHaveBeenCalledTimes(2);
     const calls=vi.mocked(DB.saveMessageOnce).mock.calls.map(c=>c[1]);expect(calls.map(c=>c.charId)).toEqual(['a','b']);expect(calls[0].content).toContain('给我钱');
     expect(readFishingMarketState().ledger[0].deliveredTo.sort()).toEqual(['a','b']);
+});
+it('groups receipts in actor and ledger order without duplicates or already delivered entries',async()=>{
+    const state=createFishingMarketState(31);
+    state.ledger=[
+        {id:'one', text:'第一条', at:1, participants:['a','a','b'], deliveredTo:['b']},
+        {id:'two', text:'第二条', at:2, participants:['a','b','away'], deliveredTo:[]},
+        {id:'three', text:'第三条', at:3, participants:['a'], deliveredTo:[]},
+    ];
+    await saveFishingMarketState(state);
+    await flushMarketReceipts([{id:'b'},{id:'a'}] as any);
+    expect(vi.mocked(DB.saveMessageOnce).mock.calls.map(([key,message])=>[key,message.charId])).toEqual([
+        ['market_receipt_two','b'],['market_receipt_one','a'],['market_receipt_two','a'],['market_receipt_three','a'],
+    ]);
+    expect(readFishingMarketState().ledger[1].deliveredTo).toEqual(['b','a']);
 });
 it('distinguishes text goods from real specimens and uses the model-selected catch for fulfillment',()=>{
     const a={id:'a',name:'A',kind:'character' as const},b={id:'b',name:'B',kind:'character' as const};

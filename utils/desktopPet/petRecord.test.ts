@@ -79,19 +79,13 @@ it('换人保留该位的放出状态，休息后不残留收回标记，旧记�
     expect(parsePetRecord(JSON.stringify({...s,recalledIds:'a'}))).not.toHaveProperty('recalledIds');
 });
 
-it('旧存档保留碎碎念开关，移除旧间隔，不改变自动借眼的授权或频率',async()=>{
+it('旧存档保留碎碎念开关，不改变自动借眼的授权或频率',async()=>{
     const s=emptyPets();
-    expect(s).not.toHaveProperty('cooldown');
     togglePet(s,'one');
     const observation={mode:'interval',charId:'one',minutes:15,apps:[AppID.Launcher]};
-    for(const cooldown of [3,8,15]){
-        const raw=JSON.stringify({...s,cooldown,auto:true,observation});
-        const saved=parsePets(raw);
-        expect(saved).toMatchObject({auto:true,observation});
-        expect(saved).not.toHaveProperty('cooldown');
-    }
-    expect(parsePets(JSON.stringify({...s,cooldown:3,auto:true})).observation).toBeUndefined();
-    vi.spyOn(DB,'getAsset').mockImplementation(async id=>id===PET_STATE_KEY?JSON.stringify({...s,cooldown:8}):null);
+    expect(parsePets(JSON.stringify({...s,auto:true,observation}))).toMatchObject({auto:true,observation});
+    expect(parsePets(JSON.stringify({...s,auto:true})).observation).toBeUndefined();
+    vi.spyOn(DB,'getAsset').mockImplementation(async id=>id===PET_STATE_KEY?JSON.stringify(s):null);
     expect((await petHelpSnapshot()).本地碎碎念).toBe('关');
     s.auto=true;
     expect((await petHelpSnapshot()).本地碎碎念).toBe('约每1分钟');
@@ -123,6 +117,16 @@ it('reports the same fixed startup flags without exposing invalid or private lin
     });
     s.corpora.one.hello=['私人台词'];
     expect((await petSnapshot()).桌宠语料包).toBe('有');
+});
+
+it.each([['mint','原三色'],['#edc560','新增预设'],['#987abc','自定义'],['私人文字','原三色']])('桌宠主题色只提供固定档位 %s',async(theme,kind)=>{
+    const raw=JSON.stringify({...emptyPets(),theme});
+    vi.spyOn(DB,'getAsset').mockImplementation(async id=>id===PET_STATE_KEY?raw:null);
+    const stats=await petSnapshot();
+    const help=await petHelpSnapshot();
+    expect(stats.桌宠背景).toBe(kind==='原三色'?'默认':`默认·${kind}色`);
+    expect(help.桌宠主题色).toBe(kind);
+    expect(JSON.stringify([stats,help])).not.toContain(theme);
 });
 
 it('只上报固定舞台选项，冷启动不读背景，也不传图片标识或存档原文',async()=>{

@@ -1,6 +1,4 @@
-import type { CharacterProfile } from '../types';
 import { DB } from './db';
-import { collectCharacterCompanionVoiceAssetIds } from './companionPresets';
 
 export const COMPANION_STARTUP_VOICE_ASSET_PREFIX = 'companion-startup-voice:';
 export const COMPANION_TOUCH_VOICE_ASSET_PREFIX = 'companion-touch-voice:';
@@ -43,8 +41,7 @@ export const saveCompanionVoiceBlob = async (assetId: string, blob: Blob): Promi
 
 export const getCompanionVoiceBlob = async (assetId: string): Promise<Blob | null> => {
   if (!isCompanionVoiceAssetId(assetId)) return null;
-  const raw = await DB.getAssetRaw(assetId).catch(() => null) as CompanionVoiceAsset | Blob | null;
-  if (raw instanceof Blob) return raw;
+  const raw = await DB.getAssetRaw(assetId).catch(() => null) as CompanionVoiceAsset | null;
   if (raw?.blob instanceof Blob) return raw.blob;
   if (raw?.blobRef?.startsWith('blobref:')) return DB.getBlobAsset(raw.blobRef.slice(8));
 
@@ -62,24 +59,4 @@ export const deleteCompanionVoiceBlob = async (assetId: string): Promise<void> =
     DB.deleteAsset(assetId).catch(() => undefined),
     DB.deleteBlobAsset(assetId).catch(() => undefined),
   ]);
-};
-
-/** 在导出读取 assets store 前，把所有旧版 blob_assets 陪伴语音搬进可备份资产表。 */
-export const ensureCompanionVoiceAssetsForBackup = async (characters: CharacterProfile[]): Promise<number> => {
-  return ensureCompanionVoiceAssetIdsForBackup(collectCharacterCompanionVoiceAssetIds(characters));
-};
-
-/** Cursor export retains only referenced IDs, not every full character object. */
-export const ensureCompanionVoiceAssetIdsForBackup = async (assetIds: Iterable<string>): Promise<number> => {
-  let migrated = 0;
-  for (const assetId of assetIds) {
-    const current = await DB.getAssetRaw(assetId).catch(() => null) as CompanionVoiceAsset | Blob | null;
-    if (current instanceof Blob || current?.blob instanceof Blob || current?.blobRef?.startsWith('blobref:')) continue;
-    const legacy = await DB.getBlobAsset(assetId).catch(() => null);
-    if (!legacy) continue;
-    await saveCompanionVoiceBlob(assetId, legacy);
-    await DB.deleteBlobAsset(assetId).catch(() => undefined);
-    migrated++;
-  }
-  return migrated;
 };

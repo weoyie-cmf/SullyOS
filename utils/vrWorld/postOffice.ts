@@ -23,9 +23,6 @@ export const getPostOfficeBase = (): string => {
     try { return migratePostOfficeBase(localStorage.getItem(BASE_KEY) || DEFAULT_BASE); }
     catch { return DEFAULT_BASE; }
 };
-export const setPostOfficeBase = (url: string) => {
-    try { url.trim() ? localStorage.setItem(BASE_KEY, url.trim()) : localStorage.removeItem(BASE_KEY); } catch { /* ignore */ }
-};
 
 export const getDeviceId = (): string => {
     try {
@@ -68,7 +65,7 @@ export interface RemoteAdminLetter { id: string; pen: string; content: string; l
 
 async function call<T>(path: string, opts: RequestInit & { query?: Record<string, string> } = {}): Promise<T> {
     // iOS 安装包不带漂流瓶（docs/ios-package.md）：所有邮局请求在这里拦下，导入的身份与信件原样留在本机。
-    if (!packageHas('postOffice')) throw new Error('这个版本不提供彼方邮局');
+    if (!packageHas('postOffice')) throw new Error('此版本不提供彼方邮局');
     const base = getPostOfficeBase();
     const qs = opts.query ? '?' + new URLSearchParams(opts.query).toString() : '';
     const res = await fetch(`${base}${path}${qs}`, {
@@ -89,12 +86,8 @@ async function call<T>(path: string, opts: RequestInit & { query?: Record<string
 }
 
 export const PostOffice = {
-    async health(): Promise<boolean> {
-        try { const r = await call<{ ok: boolean }>('/health'); return !!r.ok; } catch { return false; }
-    },
-
     /** 上传待寄出的信，返回服务端分配的 id 列表（笔名自动马赛克） */
-    async uploadLetters(letters: { pen: string; content: string; lang?: string }[]): Promise<string[]> {
+    async uploadLetters(letters: { pen: string; content: string }[]): Promise<string[]> {
         const masked = letters.map(l => ({ ...l, pen: maskPen(l.pen), content: clipContent(l.content) }));
         const r = await call<{ ids: string[] }>('/letters', { method: 'POST', body: JSON.stringify({ device: getDeviceId(), letters: masked }) });
         return r.ids || [];
@@ -158,17 +151,6 @@ export const PostOffice = {
     },
 };
 
-// ── 备份用：把邮局的本机配置随「设置 → 导出/导入备份」一起带走 ──────────
-// 带的是【身份 deviceId】（决定"我寄出的信"的归属）和【后端地址】；
-// admin token 是后端管理凭证，故意不写进可被分享的备份里，避免泄露。
-export function exportPostOfficeLocal(): Record<string, string> | undefined {
-    try {
-        const out: Record<string, string> = {};
-        const dev = localStorage.getItem(DEVICE_KEY); if (dev) out[DEVICE_KEY] = dev;
-        const base = localStorage.getItem(BASE_KEY); if (base) out[BASE_KEY] = base;
-        return Object.keys(out).length ? out : undefined;
-    } catch { return undefined; }
-}
 export function importPostOfficeLocal(data: Record<string, string> | null | undefined): void {
     if (!data || typeof data !== 'object') return;
     try {

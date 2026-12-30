@@ -16,7 +16,6 @@ const fs = vi.hoisted(() => ({
 }));
 vi.mock('./backupTempFile', () => ({
     isBackupTempFileSupported: async () => { throw new Error('写原生文件时不该探测 OPFS'); },
-    checkBackupSpace: async () => null,
     createBackupTempFile: async () => { throw new Error('写原生文件时不该建 OPFS 临时文件'); },
 }));
 vi.mock('@capacitor/filesystem', () => {
@@ -58,7 +57,6 @@ vi.mock('@capacitor/filesystem', () => {
 });
 
 import { NATIVE_APPEND_BYTES, openBackupArchiveWriter } from './backupArchiveWriter';
-import { createBackupArchive } from './backupArchive';
 import { openBackupZip } from './backupZipReader';
 
 const MB = 1024 * 1024;
@@ -164,19 +162,4 @@ describe('写进 Documents', () => {
         await writer.abort();
         expect(fs.files.size).toBe(0);
     }, 30_000);
-});
-
-describe('单空间打包器', () => {
-    it('给了原生文件就用 generateFile 收尾，不建 OPFS 临时文件', async () => {
-        const zip = createBackupArchive(undefined, TARGET);
-        expect(zip.noTempFiles).toBe(true);
-        zip.file('manifest.json', '{"version":3}');
-        await expect(zip.generateBlob()).rejects.toThrow('generateFile');
-        const zip2 = createBackupArchive(undefined, TARGET);
-        zip2.file('manifest.json', '{"version":3}');
-        const file = await zip2.generateFile();
-        expect(file.path).toBe(TARGET.path);
-        const reader = await openBackupZip(new Blob([fs.files.get(TARGET.path)! as BlobPart]));
-        expect(await reader.file('manifest.json')!.async('string')).toBe('{"version":3}');
-    });
 });

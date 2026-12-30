@@ -117,6 +117,7 @@ export interface CollaborationApiProfile {
   apiKey: string;
   model: string;
   maxTokens?: number;
+  reasoningEffort?: import('../../utils/reasoningEffort').ReasoningEffort;
   presetId?: string;
   presetFp?: string;
   stream: boolean;
@@ -149,15 +150,6 @@ export interface CollaborationSettings {
 export interface CollaborationAssetRecord {
   id: string;
   blob: Blob;
-  createdAt: number;
-}
-
-/** Binary file entry stored outside backup JSON in collaboration/assets/. */
-export interface CollaborationBackupAssetIndexEntry {
-  id: string;
-  path: string;
-  mimeType: string;
-  size: number;
   createdAt: number;
 }
 

@@ -6,18 +6,16 @@
  *   {"type":"invalid_request_error","message":"temperature is deprecated for this model."}
  *
  * 已知会因此 400 的模型：
- *   - Claude：Opus 4.7 / 4.8（及以上）、Sonnet 5（及以上）、Fable 5 / Mythos 5
+ *   - Claude：Opus 4.7 / 4.8（及以上）、Sonnet 5（及以上）、Haiku 5.5（及以上）、Fable 5 / Mythos 5
  *   - OpenAI：gpt-5 系
- *   （o1/o3/o4 等推理模型也只接受默认 temperature，靠下面第 2 层兜底覆盖）
+ *   （o1/o3/o4 等推理模型也只接受默认 temperature，下面的清单没有覆盖）
  *
  * 关键点：OpenRouter 会把 `anthropic/claude-opus-4.8` 路由到 Azure / Anthropic，
  * 这些 provider 同样拒收 temperature，所以「换 API / 换 OR」都没用——根因是**模型本身
  * 不收这个参数**，跟 key、上文长度、格式都无关。
  *
  * 兼容策略（在 fetch 统一出口做，覆盖全部 /chat/completions 调用点）：
- *   1) 发送前：识别到会废弃采样参数的模型，主动摘掉 temperature/top_p/top_k；
- *   2) 收到 400 且报文点名采样参数「deprecated / not supported」时，摘掉后重试一次。
- * 第 2 层是兜底：即便模型名没被第 1 层清单覆盖，也能自愈。
+ * 发送前识别到会废弃采样参数的模型，主动摘掉 temperature/top_p/top_k。
  */
 
 const SAMPLING_KEYS = ['temperature', 'top_p', 'top_k'] as const;
@@ -34,6 +32,7 @@ export function modelRejectsSamplingParams(model: unknown): boolean {
     if (/opus[-.\s]?4[-.\s]?(7|8|9)\b/.test(m)) return true;   // Opus 4.7 / 4.8 / 4.9
     if (/opus[-.\s]?(?:[5-9]|\d\d)\b/.test(m)) return true;    // Opus 5 及以上
     if (/sonnet[-.\s]?(?:[5-9]|\d\d)\b/.test(m)) return true;  // Sonnet 5 及以上
+    if (/haiku[-.\s]?(?:[5-9]|\d\d)\b/.test(m)) return true;   // Haiku 5.5 及以上
     if (/\b(?:fable|mythos)[-.\s]?\d/.test(m)) return true;    // Fable / Mythos
 
     // OpenAI gpt-5 系（gpt-5 / gpt-5-mini / gpt5 等）
@@ -69,16 +68,4 @@ export function clampClaudeTemperature(body: Record<string, any>): boolean {
     if (!Number.isFinite(temperature) || temperature <= 1) return false;
     body.temperature = 1;
     return true;
-}
-
-/**
- * 400 报文是否在抱怨采样参数（temperature / top_p / top_k 被废弃 / 不支持）。
- * 用来决定要不要摘掉采样参数重试一次。
- */
-export function isSamplingParamError(responseText: string): boolean {
-    if (!responseText) return false;
-    const t = responseText.toLowerCase();
-    const mentionsParam = /temperature|top_p|top_k/.test(t);
-    const mentionsReject = /deprecat|not supported|unsupported|no longer supported|not allowed|isn'?t supported|not permitted|unexpected/.test(t);
-    return mentionsParam && mentionsReject;
 }

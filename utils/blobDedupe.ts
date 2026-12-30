@@ -27,6 +27,8 @@
 // 里的令牌照样命中——令牌在 JSON 文本里也是原样的一段纯文本。
 
 import { DB } from './db';
+import { storageKeys } from './storageKeyList';
+import { flushLocalDocuments } from './localDocuments';
 import { BLOBREF_PREFIX, getBlobForRef } from './blobRef';
 import { REF_SOURCE_STORES } from './blobGc';
 import { optimizationPages } from './storageOptimizeReader';
@@ -98,8 +100,6 @@ export function rewriteRefsDeep(
 }
 
 export interface RewriteRefsResult {
-    /** 被改写并写回的表行数 */
-    rewrittenRows: number;
     /** 被改写并写回的 localStorage 键数 */
     rewrittenLocalKeys: number;
     /** 扫过的表行总数（进度/体感用） */
@@ -125,7 +125,7 @@ export async function rewriteBlobRefs(
     opts: { onProgress?: (scannedRows: number) => void; onUnreadable?: () => void } = {},
 ): Promise<RewriteRefsResult> {
     const result: RewriteRefsResult = {
-        rewrittenRows: 0, rewrittenLocalKeys: 0, scannedRows: 0, mergedRefs: new Set(),
+        rewrittenLocalKeys: 0, scannedRows: 0, mergedRefs: new Set(),
     };
     if (mapping.size === 0) return result;
 
@@ -138,7 +138,7 @@ export async function rewriteBlobRefs(
     // canonical 必须真有 Blob 在——把好引用改到一个空令牌上就是实打实的破图。
     for (const canonical of canonicals) {
         if (!(await getBlobForRef(canonical))) {
-            throw new Error(`合并映射非法：保留方 ${canonical} 读不到 Blob，已中止（引用未改动）。`);
+            throw new Error(`合并映射非法：保留方 ${canonical} 无法读取 Blob，已中止（引用未改动）。`);
         }
     }
 
@@ -151,22 +151,14 @@ export async function rewriteBlobRefs(
                 if (!row || typeof row !== 'object') continue;
                 if (rewriteRefsDeep(row as object, mapping, new WeakSet(), result.mergedRefs)) dirty.push(row);
             }
-            if (dirty.length > 0) {
-                await DB.putStoreRows(storeName, dirty);
-                result.rewrittenRows += dirty.length;
-            }
+            if (dirty.length > 0) await DB.putStoreRows(storeName, dirty);
             opts.onProgress?.(result.scannedRows);
         }
     }
 
     // ── localStorage 面：先把键快照下来再逐条改，避免边写边移位漏扫 ──
     if (typeof localStorage !== 'undefined') {
-        const keys: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key !== null) keys.push(key);
-        }
-        for (const key of keys) {
+        for (const key of storageKeys(localStorage)) {
             const value = localStorage.getItem(key);
             if (value === null) continue;
             const next = rewriteRefsInText(value, mapping, result.mergedRefs);
@@ -174,6 +166,7 @@ export async function rewriteBlobRefs(
             localStorage.setItem(key, next);
             result.rewrittenLocalKeys++;
         }
+        if (result.rewrittenLocalKeys) await flushLocalDocuments();
     }
 
     return result;
@@ -196,7 +189,7 @@ export async function rewriteBlobRefs(
  * | characters.videoCallBackground      | apps/CallApp.tsx（换 / 清视频舞台背景） |
  * | characters.companionBackground      | components/os/CompanionHome.tsx（换 / 清桌面背景） |
  * | messages.metadata.cameraSnapshotRef | apps/CallApp.tsx（快照替换 / 过期淘汰 / 删通话记录） |
- * | localStorage 假摄像头图片            | apps/CallApp.tsx（换图 / 移除假摄像头） |
+ * | localStorage 静态画面的图片            | apps/CallApp.tsx（换图 / 移除静态画面） |
  *
  * ⚠️ 新增 deleteBlobRef 的裸删调用点时，把那个字段一并加进来（blobRef.ts 的
  *    deleteBlobRef 注释里也指着这份清单）。漏登记的后果是那个字段的图可能被别处删掉。
@@ -246,7 +239,6 @@ export interface DuplicateGroupLike {
     canonical: string;
     duplicates: string[];
     size: number;
-    wastedBytes: number;
 }
 
 export interface MergePlan {
@@ -256,8 +248,6 @@ export interface MergePlan {
     bytesByToken: Map<string, number>;
     /** 因为触到裸删字段而整组跳过的组数 */
     skippedGroups: number;
-    /** 合并后能让 GC 回收的字节数（只算真的会合并的那些组） */
-    reclaimableBytes: number;
 }
 
 /**
@@ -269,7 +259,7 @@ export function buildMergePlan(
     groups: readonly DuplicateGroupLike[],
     unmergeable: ReadonlySet<string>,
 ): MergePlan {
-    const plan: MergePlan = { mapping: new Map(), bytesByToken: new Map(), skippedGroups: 0, reclaimableBytes: 0 };
+    const plan: MergePlan = { mapping: new Map(), bytesByToken: new Map(), skippedGroups: 0 };
     for (const group of groups) {
         if (group.duplicates.length === 0) continue;
         if (unmergeable.has(group.canonical) || group.duplicates.some(t => unmergeable.has(t))) {
@@ -280,7 +270,6 @@ export function buildMergePlan(
             plan.mapping.set(dup, group.canonical);
             plan.bytesByToken.set(dup, group.size);
         }
-        plan.reclaimableBytes += group.wastedBytes;
     }
     return plan;
 }

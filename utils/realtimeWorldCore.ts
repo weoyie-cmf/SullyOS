@@ -160,7 +160,7 @@ const resolveOpenMeteoPlace = async (city: string, deadline: number): Promise<{ 
             hit = (await lookup(city.slice(0, -1)))?.results?.[0];
         }
         if (!hit) {
-            throw new Error(`Open-Meteo 找不到城市: ${city}，请尝试城市简称或英文名（如北京 / Beijing）`);
+            throw new Error(`Open-Meteo 未找到城市: ${city}，请尝试城市简称或英文名（如北京 / Beijing）`);
         }
         if (!isWeatherNumber(hit.latitude) || Math.abs(hit.latitude) > 90
             || !isWeatherNumber(hit.longitude) || Math.abs(hit.longitude) > 180
@@ -473,7 +473,7 @@ export const fetchWeatherForecast = async (
 /**
  * 生成天气建议
  */
-export const generateWeatherAdvice = (weather: WeatherData): string => {
+const generateWeatherAdvice = (weather: WeatherData): string => {
     const advices: string[] = [];
 
     // 温度建议

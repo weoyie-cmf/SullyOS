@@ -38,7 +38,7 @@ function Preview() {
         model: `demo-model-${g + 1}-${i + 1}`, stream: false, temperature: 0.85,
       }, group);
     });
-    os.setAvailableModels(['default-model', 'default-model-long-name-for-mobile-layout-review']);
+    os.saveModels?.(['default-model', 'default-model-long-name-for-mobile-layout-review']);
     requestSettingsFocus('api');
   };
   const seedLarge = () => {
@@ -64,7 +64,7 @@ function Preview() {
         promptBreakdown: failed || pending ? undefined : [{ label: '角色设定（演示）', chars: 1600 }, { label: '聊天历史·12条（演示）', chars: 2400 }],
       };
     });
-    await DB.updateApiCallLog(existing => [...entries, ...existing.filter(entry => !entry.id.startsWith('api-preview-log-'))]);
+    await Promise.all(entries.map(entry => DB.appendApiCallLog(entry)));
     setLogHint('已添加 12 条演示记录，重新打开调用记录页签查看');
   };
   return <div className="h-full max-w-md mx-auto flex flex-col bg-slate-50">
@@ -101,7 +101,7 @@ function FloatingSettingsPreview() {
   return <main className="relative mx-auto flex h-full max-w-md flex-col gap-5 bg-white px-5 py-8 text-slate-700">
     <h1 className="text-lg font-semibold">悬浮球设置测试</h1>
     <label className="text-sm">聊天草稿<textarea className="mt-2 w-full rounded-xl border p-3" value={draft}
-      onChange={event => setDraft(event.target.value)} placeholder="先写一句话，再打开悬浮球" /></label>
+      onChange={event => setDraft(event.target.value)} placeholder="请先填写内容，再打开悬浮球" /></label>
     <p className="text-sm">当前对话模型 · {os.apiConfig.model || '尚未选择'}</p>
     {started ? <p className="text-sm">点悬浮球切换预设，或点「自定义」选择其他设置面板。</p>
       : <button disabled={!os.isDataLoaded} onClick={start} className="rounded-xl bg-slate-800 p-3 text-white">开启悬浮球演示</button>}

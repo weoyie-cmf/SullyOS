@@ -1,4 +1,5 @@
-import type { CharacterProfile, Message, SARModuleRuntimeState, UserProfile } from '../../types';
+import { AppID, type CharacterProfile, type Message, type SARModuleRuntimeState, type UserProfile } from '../../types';
+import { isAppDisabled } from '../disabledApps';
 import { getSARModuleById, normalizeSARModuleConfiguration, type SARModuleDefinition } from './sarModuleShop';
 import { toSARModuleSurfaceSource, type AmsgSarModuleSnapshot, type SARModuleEventMeta, type SARModuleRuntimePlan } from './sarEnvelopeCore';
 import { selectSARUserSurfaceTargets } from './sarUserSurface';
@@ -94,8 +95,10 @@ export const getSARModuleRuntimePlan = (
     char: CharacterProfile,
     user: UserProfile,
 ): SARModuleRuntimePlan => {
-    const character = char.vrState?.sarModule;
-    const userModule = user.vrState?.sarModule;
+    // 彼方停用时模块原地暂停：不影响对话、不扣轮数，重新启用后接着算（docs/builtin-app-toggle.md）
+    const paused = isAppDisabled(AppID.VRWorld);
+    const character = paused ? undefined : char.vrState?.sarModule;
+    const userModule = paused ? undefined : user.vrState?.sarModule;
     const hasActiveEffect = character?.phase === 'active' || userModule?.phase === 'active';
     const hasAfterglow = character?.phase === 'afterglow' || userModule?.phase === 'afterglow';
     return {
@@ -342,6 +345,3 @@ export const resolveSARModuleSpeechSource = (
     const surface = message.metadata?.sarModuleSurface?.surface;
     return typeof surface === 'string' && surface.trim() ? surface.trim() : message.content;
 };
-
-export const SAR_MODULE_SUMMARY_NOTE =
-    '本条 content 是真实/规范语义；当 metadata.sarModuleSurface 存在时，它只是 SAR 临时模块造成的界面外显，不代表真实内心、事实、永久人格、长期偏好或关系变化。';

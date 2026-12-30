@@ -1,15 +1,13 @@
 {
   "schemaVersion": 1,
-  "versionCode": 30546,
-  "versionName": "3.5.46",
-  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.46/SullyOS-Android-v3.5.46.apk",
-  "sha256": "b2c6c299c409ff3e3c8af756570c7f0f788217fdffda5b9f85299a67524f0e5c",
-  "sizeBytes": 119847906,
-  "publishedAt": "2026-12-19T19:02:02Z",
+  "versionCode": 30552,
+  "versionName": "3.5.52",
+  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.52/SullyOS-Android-v3.5.52.apk",
+  "sha256": "0c8a31232ae5afcb1d241e61a6b93ddb5b2321144740f4f1088dafce4915f7c4",
+  "sizeBytes": 135991422,
+  "publishedAt": "2026-12-28T01:46:45Z",
   "releaseNotes": [
-    "造型室新增「添加素材」。可下载当前素体模板，按部位导入单张图片，也能一次添加整套发型或衣服。整套和单件都可试穿。",
-    "点「分享素材包」可发送单个 JSON 文件。收到文件后，点「导入素材包」即可使用。调整了内置款式和青竹羽织配色。",
-    "修复部分设备上聊天和白框预览里的麦克风图标过大。银晕的麦克风向表情靠近 4px，点击区域不变，单行和多行文字气泡间距统一。",
-    "金丝雀通道的「视频理解」跟随主题配色，API 调用记录较少时列表自动收紧，减少即时对话与后台同步的传输量。"
+    "梦的失物招领会记住初次生成时的画面、分镜和拼贴，重看时沿用原来的呈现。旧梦也会根据原文保留固定画面。",
+    "修复梦境背景闪烁，减少翻页时的重复绘制。保留安卓局部样式更新、聊天气泡和表情缩略图复用等渲染优化。"
   ]
 }

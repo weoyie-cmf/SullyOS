@@ -3,11 +3,9 @@ import type { EventBox, MemoryDateRange, MemoryNode } from './types';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function localDayNumber(date: Date): number {
-    return Math.floor(Date.UTC(
-        date.getFullYear(),
-        date.getMonth(),
-        date.getDate(),
-    ) / DAY_MS);
+    // Date.UTC treats the years 0–99 as 1900–1999.
+    const day = new Date(0);
+    return day.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
 }
 
 function calendarDate(date: Date): string {
@@ -16,10 +14,16 @@ function calendarDate(date: Date): string {
 
 export function isValidMemoryTimestamp(ts: unknown): ts is number {
     return typeof ts === 'number'
-        && ts > 0
+        && ts !== 0 // zero is the missing-date sentinel in older records
         && Number.isFinite(ts)
         && !Number.isNaN(new Date(ts).getTime());
 }
+
+/**
+ * 这条记忆是不是在 since 或之后才进库的。消化的回看窗口和门牌原料都按它挑「新增」。
+ * 同一毫秒进库的算新增：since 是读材料之前取的时刻，那次可能没读到它，不算的话就再也轮不到；读到了的最多多看一次。
+ */
+export const isMemoryAddedAfter = (node: MemoryNode, since: number): boolean => (node.addedAt ?? node.createdAt) >= since;
 
 export function isValidMemoryDateRange(range: unknown): range is MemoryDateRange {
     return Boolean(

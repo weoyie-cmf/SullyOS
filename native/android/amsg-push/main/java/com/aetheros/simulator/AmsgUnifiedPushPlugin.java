@@ -63,7 +63,6 @@ public class AmsgUnifiedPushPlugin extends Plugin {
         String distributor = UnifiedPush.getAckDistributor(getContext());
         JSObject result = new JSObject();
         result.put("native", true);
-        result.put("bridgeVersion", 2);
         SharedPreferences prefs = AmsgUnifiedPushService.preferences(getContext());
         result.put("registrationRevision", prefs.getString(AmsgUnifiedPushService.KEY_REVISION, ""));
         result.put("acknowledgedRegistration", prefs.getString(AmsgUnifiedPushService.KEY_ACK_REVISION, ""));
@@ -88,7 +87,7 @@ public class AmsgUnifiedPushPlugin extends Plugin {
         String distributor = UnifiedPush.getAckDistributor(getContext());
         if (distributor == null) {
             if (distributors.isEmpty()) {
-                call.reject("没有安装 UnifiedPush 服务；请先安装 ntfy");
+                call.reject("未安装 UnifiedPush 服务，请先安装 ntfy");
                 return;
             }
             // ntfy 是 SullyOS 推荐的无 GMS 通道；有多个 distributor 时优先它，
@@ -127,12 +126,6 @@ public class AmsgUnifiedPushPlugin extends Plugin {
         UnifiedPush.unregister(getContext(), INSTANCE_DEFAULT);
         AmsgUnifiedPushService.clearSubscription(getContext());
         call.resolve();
-    }
-
-    @PluginMethod
-    public void drainPendingPushes(PluginCall call) {
-        // Legacy name retained; bridge v2 never clears unread messages in bulk.
-        peekPendingPushes(call);
     }
 
     @PluginMethod

@@ -3,6 +3,8 @@
 > 给「见面」(DateApp) 加的一块**全息观测面板**：开启后让 LLM 在每条回复正文最前面吐一段
 > 结构化观测（时间 / 地点 / 状态 / 细节），前端剥出来既留在记录里、又渲染成可独立查看的 HUD。
 > 改观测相关逻辑（提示词注入 / 解析容错 / HUD 渲染）前必读。
+>
+> 见面的入口、场次与输入框见 [`date-entry.md`](./date-entry.md)；剧情预设的自定义分组见 [`story-preset-groups.md`](./story-preset-groups.md)。
 
 ## 一句话
 
@@ -54,7 +56,7 @@
 
 | 文件 | 职责 |
 |------|------|
-| `utils/datePrompts.ts` | `buildObserveBlock`（提示词）、`extractObservation`/`stripObservation`/`hasObservation`（解析）、`OBSERVE_OPEN`/`OBSERVE_CLOSE` |
+| `utils/datePrompts.ts` | `buildObserveBlock`（提示词）、`extractObservation`/`hasObservation`（解析）、`OBSERVE_OPEN`/`OBSERVE_CLOSE` |
 | `components/date/ObserveHUD.tsx` | 观测面板组件，`variant: 'hud' \| 'card'`、`THEMES` 五样式、`OBSERVE_STYLES` 选择器元数据 |
 | `components/date/ObserveSettings.tsx` | 设置面板：开关 + 样式选择（实时预览）+ 每维度自定义 + 一键重置 |
 | `components/date/DateSession.tsx` | 调 extractObservation、驱动 HUD、持久化、菜单快捷开关（传 `config={char.dateObserve}` 给 HUD） |

@@ -37,7 +37,8 @@ public final class DesktopPetPlugin extends Plugin {
             Collections.addAll(names, DesktopPetService.Cycle.denseKeys(name));
         return names.toArray(new String[0]);
     }
-    private static final String[] REACTIONS = {"hello", "pat", "lift", "release", "dizzy", "observe"};
+    private static final String[] REACTIONS = {"hello", "pat", "lift", "release", "dizzy", "observe",
+            "pout", "sleepy", "wake", "snack"};
     private static final int LEGACY_SIDE = 256, MAX_SIDE = 576;
     private static final int MAX_BASE64_LENGTH = 1024 * 1024;
     private static final int MAX_HD_CHARS = 12 * 1024 * 1024;
@@ -87,7 +88,7 @@ public final class DesktopPetPlugin extends Plugin {
                 if (Build.VERSION.SDK_INT < 26 || !trustedPage()) {
                     call.resolve(status(false, false, null));
                 } else if (needsForeground && !resumed) {
-                    call.reject("请回到应用前台后再试", "NOT_FOREGROUND");
+                    call.reject("请回到应用前台后重试", "NOT_FOREGROUND");
                 } else {
                     action.run();
                 }
@@ -127,6 +128,7 @@ public final class DesktopPetPlugin extends Plugin {
             id = null;
         }
         JSObject result = status(true, granted, id);
+        result.put("extendedReactions", true);
         result.put("persistentScreenshots", true);
         result.put("canChangeLook", true);
         if (granted) {
@@ -311,7 +313,7 @@ public final class DesktopPetPlugin extends Plugin {
             call.reject("请选择本机的截图文件夹");
         } else {
             DesktopPetService.watch(getContext(),id,folder,false,ok->{
-                if (!ok) { call.reject("无法监听这个目录，请改用手动选图"); return; }
+                if (!ok) { call.reject("无法监听此目录，请改用手动选图"); return; }
                 JSObject response = currentStatus();
                 response.put("folderSaved", DesktopPetScreenshots.rememberFolder(getContext(),call.getString("scope"),folder));
                 call.resolve(response);

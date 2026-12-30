@@ -5,6 +5,7 @@
  * 返回值和 data-statusbar-tone 同义：'light' = 底色深、状态栏该用白字；'dark' = 底色浅、用深字；
  * 'unknown' = 量不出来（图片、跨域、认不得的颜色写法），调用方退回原来的静态声明。
  */
+import { resolveBuiltinSullyAssetUrl } from './builtinSullyAssets';
 
 export type StatusBarTone = 'light' | 'dark' | 'unknown';
 export interface Rgba { r: number; g: number; b: number; a: number }
@@ -161,13 +162,15 @@ export const probeElementTone = (element: Element): StatusBarTone => {
 };
 
 /**
- * 内置墙纸放在第三方 CDN 上，取样得额外发一次跨域请求，结论又是固定的，直接登记。
+ * Sully 房间默认墙纸的结论是固定的，直接登记，不用解码整张图取样。
  * 'light' = 顶上一条是深色、状态栏用白字。
- * shortcut: 只登记了 CDN 上的内置墙纸，以后加新的内置墙纸要在这里补一行，漏了会退回跨域取样，取不到时按 unknown 走静态声明。
+ * shortcut: 只登记了这一张，以后加新的内置墙纸要在这里补一行，漏了会退回取样，取不到时按 unknown 走静态声明。
  */
+const SULLY_WALL = 'https://cdn.jsdelivr.net/gh/qegj567-cloud/SullyOS-assets@main/bgm/SULLY/b.png';
 const BUILTIN_IMAGE_TONES = new Map<string, Exclude<StatusBarTone, 'unknown'>>([
-    // Sully 房间默认的深色条纹墙，顶部平均色约 rgb(57, 54, 64)
-    ['https://cdn.jsdelivr.net/gh/qegj567-cloud/SullyOS-assets@main/bgm/SULLY/b.png', 'light'],
+    // 深色条纹墙，顶部平均色约 rgb(57, 54, 64)。存档里是外部地址，解析后是随应用发布的文件，两种都认
+    [SULLY_WALL, 'light'],
+    [resolveBuiltinSullyAssetUrl(SULLY_WALL)!, 'light'],
 ]);
 
 type ImageSource = 'local' | 'remote' | null;
@@ -184,12 +187,12 @@ const imageSourceKind = (url: string): ImageSource => {
 };
 
 /**
- * 用画布取图片顶部一条（默认上 8%）的平均色，只算状态栏底下那块。
+ * 用画布取图片顶部一条（上 8%）的平均色，只算状态栏底下那块。
  * 内置墙纸查表；data:/blob:/同源图片直接取样；用户填的第三方地址带 crossOrigin 再请求一次，
  * 对方不给跨域头、画布被污染、加载失败都返回 unknown。
  * shortcut: 按图片本身的顶边取样，没换算 cover 裁切和缩放平铺后屏幕上实际露出的那段；墙纸被裁得厉害时可能判偏，真遇到再按元素尺寸换算。
  */
-export const sampleImageTopTone = (url: string, topFraction = 0.08): Promise<StatusBarTone> => {
+export const sampleImageTopTone = (url: string): Promise<StatusBarTone> => {
     const builtin = BUILTIN_IMAGE_TONES.get(url);
     if (builtin) return Promise.resolve(builtin);
     if (typeof document === 'undefined') return Promise.resolve('unknown');
@@ -203,7 +206,7 @@ export const sampleImageTopTone = (url: string, topFraction = 0.08): Promise<Sta
             try {
                 const width = 32;
                 const height = Math.max(1, Math.round((width * img.naturalHeight) / Math.max(1, img.naturalWidth)));
-                const rows = Math.max(1, Math.ceil(height * topFraction));
+                const rows = Math.max(1, Math.ceil(height * 0.08));
                 const canvas = document.createElement('canvas');
                 canvas.width = width;
                 canvas.height = height;

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { settleTurns } from './testSettle';
 import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -133,7 +134,6 @@ describe('主动消息 2.0 全局总开关（amsgGlobalSwitch）', () => {
 
     const res = await setAmsg2GlobalEnabled(false);
     expect(res.enabled).toBe(false);
-    expect(res.cronPaused).toBe(false);
     expect(res.cronNotice).toContain('本机已暂停所有云端连接');
 
     // 在途即时对话等待已在本地销账
@@ -206,11 +206,11 @@ describe('主动消息 2.0 全局总开关（amsgGlobalSwitch）', () => {
     syncAmsgToolConfig(realtimeConfig);
     syncAmsgLlmCredentials(apiConfig);
     // 等微任务跑完，确认异步队列在暂停门前停住，且待传标记保留给恢复时使用
-    await new Promise((r) => setTimeout(r, 30));
+    await settleTurns(30);
     expect(localStorage.getItem(AMSG2_PENDING_TOOL_CONFIG_LS_KEY)).toBe('1');
 
     startAmsgChatPresence(char.id, null);
-    await new Promise((r) => setTimeout(r, 20));
+    await settleTurns(20);
     stopAmsgChatPresence(char.id);
 
     await invalidateCharCloudState(char.id);
@@ -285,7 +285,7 @@ describe('主动消息 2.0 全局总开关（amsgGlobalSwitch）', () => {
     expect(toggleOn.ok).toBe(true);
     expect(toggleOn.enabled).toBe(true);
     expect(resumeSpy).toHaveBeenCalledWith(true, expect.objectContaining({ allowWhenDisabled: true }));
-    await new Promise((r) => setTimeout(r, 40));
+    await settleTurns(40);
 
     expect(openSessionSpy).toHaveBeenCalled();
     expect(pendingCloudRetirements({
@@ -305,7 +305,7 @@ describe('主动消息 2.0 全局总开关（amsgGlobalSwitch）', () => {
     });
 
     const offRes = await setAmsg2GlobalEnabled(false);
-    expect(offRes).toEqual({ ok: true, enabled: false, cronPaused: true });
+    expect(offRes).toEqual({ ok: true, enabled: false });
     expect(setCronSpy).not.toHaveBeenCalled();
 
     const onRes = await setAmsg2GlobalEnabled(true);
@@ -356,7 +356,7 @@ describe('主动消息 2.0 全局总开关（amsgGlobalSwitch）', () => {
     vi.spyOn(ActiveMsgClient, 'getCronTriggerState').mockResolvedValueOnce({ supported: true, enabled: false });
     vi.spyOn(ActiveMsgClient, 'setCronTriggerEnabled').mockResolvedValueOnce({ ok: true, message: 'resumed' });
     const retryOkRes = await setAmsg2GlobalEnabled(true);
-    expect(retryOkRes).toEqual({ ok: true, enabled: true, cronResumed: true });
+    expect(retryOkRes).toEqual({ ok: true, enabled: true });
     expect((await ActiveMsgStore.getGlobalConfig()).enabled).toBe(true);
   });
 
@@ -382,7 +382,7 @@ describe('主动消息 2.0 全局总开关（amsgGlobalSwitch）', () => {
 
     const offPromise = setAmsg2GlobalEnabled(false);
     // 等关闭进入 setCronTriggerEnabled(false) 在途状态后，立刻触发开启
-    await new Promise((r) => setTimeout(r, 10));
+    await settleTurns(10);
     const onPromise = setAmsg2GlobalEnabled(true);
     resolvePause({ ok: true, message: 'paused' });
 
@@ -444,6 +444,5 @@ describe('主动消息 2.0 全局总开关（amsgGlobalSwitch）', () => {
 
     const osSrc = readSrc('../context/OSContext.tsx');
     expect(osSrc).toContain('isAmsg2WorkerActive(');
-    expect(osSrc).toContain('isAmsg2GloballyEnabled(');
   });
 });

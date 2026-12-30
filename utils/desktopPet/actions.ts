@@ -1,7 +1,6 @@
 import {DB} from '../db';
-import {AppID,type CharacterProfile} from '../../types';
+import {AppID} from '../../types';
 import type {useOS} from '../../context/OSContext';
-import {appShortcutLaunch} from '../appShortcutLaunch';
 import {trackEvent} from '../analytics';
 import {isSelfPet} from './self';
 import type {Line} from './state';
@@ -15,7 +14,7 @@ const closetActions=[
     '打开随行衣柜','悬浮打开衣柜','衣柜读取失败','衣柜存整套','衣柜整理失败','衣柜试穿成功','衣柜试穿失败','衣柜换装',
     '新建衣柜分类','删除衣柜分类','重命名衣柜分类','移动衣柜收藏',
 ] as const;
-const petActions=[...phoneActions,...closetActions,'归来写信','旅行册补写','旅行册重写','来信写好','来信失败','跟唱开始','跟唱失败','指定主唱','这首休息','切回手办','切回动态造型','形象切换写入失败','导出透明立绘','立绘导出失败','打开旅行图鉴','查看图鉴藏品','语料工坊','语料扫描','语料改写','语料生成成功','语料生成失败','语料保存','语料保存失败','文字看页','截图看页','分享明信片','生成表情','导出表情','寄出表情','装入表情','表情失败','进修','旅行','抉择','收明信片','导出明信片','动作点播','同台演出','启用','收回桌宠','头像换宠','阵容写入失败','出勤','投喂','出发','带话私聊','手动发起','自动发起','生成成功','请求失败','隐私拦截','页面已变'] as const;
+const petActions=[...phoneActions,...closetActions,'打开桌宠色盘','应用桌宠主题色','主题色写入失败','归来写信','旅行册补写','旅行册重写','来信写好','来信失败','跟唱开始','跟唱失败','指定主唱','这首休息','切回手办','切回动态造型','形象切换写入失败','导出透明立绘','立绘导出失败','打开旅行图鉴','查看图鉴藏品','语料工坊','语料扫描','语料改写','语料生成成功','语料生成失败','语料保存','语料保存失败','文字看页','截图看页','分享明信片','生成表情','导出表情','寄出表情','装入表情','表情失败','进修','旅行','抉择','收明信片','导出明信片','动作点播','同台演出','启用','收回桌宠','头像换宠','阵容写入失败','出勤','投喂','出发','带话私聊','手动发起','自动发起','生成成功','请求失败','隐私拦截','页面已变'] as const;
 export type PetAction=typeof petActions[number];
 export function petEvent(action:PetAction,format?:'gif'|'apng'){
     if(!petActions.includes(action))return;
@@ -50,6 +49,8 @@ export function recordStudioAction(action:unknown,format?:unknown){
     if(action==='closet-assign')return petEvent('移动衣柜收藏');
     if(action==='closet-rename')return petEvent('重命名衣柜分类');
     if(action==='closet-failed')return petEvent('衣柜整理失败');
+    if(action==='pick-part-color')return trackEvent('随行桌宠互动',{动作:'从部件吸色'});
+    if(action==='set-gradient-color')return trackEvent('随行桌宠互动',{动作:'自定发片渐变色'});
     if(action==='preset-hair')return trackEvent('随行桌宠互动',{动作:'套用整套发型'});
     if(action==='preset-front')return trackEvent('随行桌宠互动',{动作:'套用前发组合'});
     if(action==='preset-back')return trackEvent('随行桌宠互动',{动作:'套用后发组合'});
@@ -99,10 +100,6 @@ export function petChat(os:ChatNavigation,line:Line){
     }
     openPetChat(os,line.charId);
     if(!line.sentToChat)window.dispatchEvent(new CustomEvent('desktop-pet-chat-draft',{detail:line.charId}));
-}
-export function visitCare(os:Pick<ReturnType<typeof useOS>,'openApp'>,char:CharacterProfile){
-    appShortcutLaunch.request({appId:AppID.DesktopPet,entryId:'care',characterId:char.id});
-    os.openApp(AppID.DesktopPet);
 }
 
 export async function savePetCard(charId:string,role:'user'|'assistant',data:Record<string,unknown>){

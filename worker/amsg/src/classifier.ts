@@ -7,13 +7,10 @@
  *     executeToolCalls 就地执行后进下一轮.
  *   - 副作用标签 (ACTION:POKE / TRANSFER / ADD_EVENT / MUSIC_ACTION / XHS_LIKE /
  *     XHS_FAV / XHS_COMMENT / XHS_REPLY / XHS_POST / XHS_SHARE / schedule_message /
- *     DIARY / FS_DIARY / LIFE / NEWS_CARD) →
+ *     DIARY / FS_DIARY / LIFE / NEWS_CARD / APP 快捷方式) →
  *     finish + directive metadata. worker 识别但不执行, 客户端 applyAssistantPostProcessing
  *     看到 directives 非空时只重放、不再扫原文.
  *   - 其他 (结构型 + 纯文本) → finish, 原文给客户端 13 步管线消化.
- *
- * 同时返回 sanitizedBody / sanitizedPrefix — push notification.body 终态文本.
- * 跟 message 原文不重叠时由 onLLMOutput 条件塞进 payload.notification.body.
  *
  * 故意没有任何 sullyOS 业务执行逻辑 — 这层只做"看见什么标签 → 出什么 decision".
  * tool 实际跑在 utils/agenticTools.ts (worker 里经 dispatchAgenticTool 调用),
@@ -22,11 +19,11 @@
  * 把分类逻辑放独立文件方便单测 (不需要起整个 cf adapter).
  */
 
-import { sanitizeForNotification } from '../../../utils/sanitize';
 import { extractTransferCommands, parseTransferAmount } from '../../../utils/transferFormat';
 import { extractScheduleChangeDirectives } from '../../../utils/scheduleChangeParse';
 import { extractAppLockDirectives, type AppLockKind } from '../../../utils/appLockParse';
 import {extractFriendFeedReplyTags} from '../../../utils/friendFeedReplyFormat';
+import { parseCustomAppShortcutTags } from '../../../utils/customApps/shortcutText';
 
 export type ToolCall = {
   id: string;
@@ -68,6 +65,9 @@ export type Directive =
   // 共用 utils/appLockParse。字段形状与客户端 PostProcessDirective 的同名两种一致，客户端拼回标签执行。
   | { type: 'app_lock'; kind: AppLockKind; target: string; minutes: number; note?: string }
   | { type: 'app_unlock'; kind?: AppLockKind; target?: string }
+  // 自定义 App 的快捷方式 [[APP:<App 标识>:<快捷方式 id>|参数名=值]]。Worker 不知道装了哪些 App、开关开没开，
+  // 原样交给手机，由客户端核对、去重、落卡片（docs/custom-apps.md「供角色使用」）。
+  | { type: 'app_shortcut'; appId: string; shortcutId: string; args: Record<string, string> }
   | { type: 'schedule_message'; time: string; text: string }
   // song 是可选的后补字段（见 MusicActionSong），只有主动消息 2.0 的定时路径会填。
   | { type: 'music_action'; verb: string; args: string[]; song?: MusicActionSong }
@@ -93,23 +93,12 @@ export type ClassificationResult =
       kind: 'tool-request';
       /** 用户可见的前置 narration (剥掉了数据标签); 可能为空串 */
       prefix: string;
-      /**
-       * sanitizeForNotification(prefix). 给 push notification.body 用 — 业务标签 /
-       * markdown / 时间戳 leak 都剥光. 跟 prefix 字节相同时 onLLMOutput 不重复塞,
-       * 节省 payload size.
-       */
-      sanitizedPrefix: string;
       toolCalls: ToolCall[];
     }
   | {
       kind: 'finish';
       /** 剥光数据标签 + 副作用标签后的纯文本; 给客户端管线消化 */
       cleanedText: string;
-      /**
-       * sanitizeForNotification(cleanedText). 给 push notification.body 用. 见
-       * sanitizedPrefix 注释 — 同样的"跟 cleanedText 相同则不塞"逻辑.
-       */
-      sanitizedBody: string;
       directives: Directive[];
     };
 
@@ -119,8 +108,8 @@ interface DataTagSpec {
   /** 全局正则; 一定要带 g flag 才能 matchAll 出多个调用 */
   re: RegExp;
   toolName: string;
-  /** 把单条 match 转成 args 对象; 返回 null 跳过这条 (兼容降级) */
-  toArgs: (m: RegExpMatchArray) => Record<string, unknown> | null;
+  /** 把单条 match 转成 args 对象 */
+  toArgs: (m: RegExpMatchArray) => Record<string, unknown>;
 }
 
 const DATA_TAGS: DataTagSpec[] = [
@@ -186,7 +175,7 @@ export const DATA_TOOL_NAMES = Object.freeze([...new Set(DATA_TAGS.map(spec => s
 
 interface SideEffectSpec {
   re: RegExp;
-  toDirective: (m: RegExpMatchArray) => Directive | null;
+  toDirective: (m: RegExpMatchArray) => Directive;
 }
 
 const SIDE_EFFECT_TAGS: SideEffectSpec[] = [
@@ -298,7 +287,7 @@ type DiaryDirectiveType = 'notion_write_diary' | 'feishu_write_diary';
  * 长日记 (DIARY_START..DIARY_END / FS_DIARY_START..FS_DIARY_END) → directive.
  * m[1] = header (可能含 `|`), m[2] = body. 跟客户端 applyAssistantPostProcessing.ts:473-484 同切法.
  */
-function parseDiaryLong(m: RegExpMatchArray, type: DiaryDirectiveType): Directive | null {
+function parseDiaryLong(m: RegExpMatchArray, type: DiaryDirectiveType): Directive {
   const header = m[1].trim();
   const content = (m[2] || '').trim();
   let title = '';
@@ -319,7 +308,7 @@ function parseDiaryLong(m: RegExpMatchArray, type: DiaryDirectiveType): Directiv
  * 短日记 ([[DIARY: ...]] / [[FS_DIARY: ...]]) → directive.
  * m[1] = raw (可能含 `|`). 跟客户端 applyAssistantPostProcessing.ts:486-495 同切法.
  */
-function parseDiaryShort(m: RegExpMatchArray, type: DiaryDirectiveType): Directive | null {
+function parseDiaryShort(m: RegExpMatchArray, type: DiaryDirectiveType): Directive {
   const raw = m[1].trim();
   let title = '';
   let content = '';
@@ -347,14 +336,15 @@ export function classifyLLMOutput(text: string): ClassificationResult {
   const social = extractFriendFeedReplyTags(contracts.text);
   const visits = extractFriendFeedReplyTags(social.text,'HOME_VISIT_REPLY');
   text = visits.text; // JSON action bodies are data, never tool instructions.
+  // 快捷方式先摘出来（同本地管线的先后）。标签写在一行里、值里不能有 [[，写坏的只去掉它自己那一截，别的标签留给下面照常处理。
+  const shortcuts = parseCustomAppShortcutTags(text);
   // 1. 先扫数据标签. 任意一个命中就走 tool-request, 同一轮多个 SEARCH/RECALL 也一次性收集.
   const toolCalls: ToolCall[] = [];
   for (const spec of DATA_TAGS) {
     // matchAll 拿迭代器, 转 array 才能多次遍历
-    const matches = Array.from(text.matchAll(spec.re));
+    const matches = Array.from(shortcuts.text.matchAll(spec.re));
     for (const m of matches) {
       const args = spec.toArgs(m);
-      if (!args) continue;
       toolCalls.push({
         id: `call_${spec.toolName}_${toolCalls.length}_${Date.now().toString(36)}`,
         type: 'function',
@@ -374,14 +364,15 @@ export function classifyLLMOutput(text: string): ClassificationResult {
       '[[FRIEND_FEED_REPLY:' + JSON.stringify(action) + ']]').join('\n');
     if (visits.actions.length) prefix += '\n' + visits.actions.map(action =>
       '[[HOME_VISIT_REPLY:' + JSON.stringify(action) + ']]').join('\n');
-    const sanitizedPrefix = sanitizeForNotification(prefix);
-    return { kind: 'tool-request', prefix, sanitizedPrefix, toolCalls };
+    return { kind: 'tool-request', prefix, toolCalls };
   }
 
   // 2. 没数据标签 → 扫副作用标签, 凑成 directives.
   const directives: Directive[] = social.actions.map(action => ({type: 'friend_feed_reply', action}));
   directives.push(...contracts.actions.map(action=>({type:'contract' as const, fields:action.fields})));
   directives.push(...visits.actions.map(action=>({type:'home_visit_reply' as const,action})));
+  directives.push(...shortcuts.calls.map(call => ({ type: 'app_shortcut' as const, ...call })));
+  if (shortcuts.malformed > 0) console.warn(`[classifier] 去掉了 ${shortcuts.malformed} 个写坏的快捷方式标签`);
 
   // 2.0 转账先走 utils/transferFormat —— 跟客户端 chatParser 共用同一份解析, 规范标签
   // (`[[ACTION:TRANSFER:520元]]` 这类金额写法一并容错) 和模仿历史日志的口语形态
@@ -391,7 +382,7 @@ export function classifyLLMOutput(text: string): ClassificationResult {
   // "banner 文本为空" 的整块丢掉 (index.ts 拿 segments 发 push), 独占一行的转账日志
   // 到不了客户端。directives 挂在最后一条 push 上, 没有 segment 时还会单发一条
   // directive-only push, 是这类纯副作用唯一可靠的通道。
-  const { text: textAfterTransfers, events: transferEvents } = extractTransferCommands(visits.text);
+  const { text: textAfterTransfers, events: transferEvents } = extractTransferCommands(shortcuts.text);
   for (const ev of transferEvents) {
     if (ev.kind === 'send') {
       const amount = parseTransferAmount(ev.amount);
@@ -427,8 +418,7 @@ export function classifyLLMOutput(text: string): ClassificationResult {
   for (const spec of SIDE_EFFECT_TAGS) {
     const matches = Array.from(textAfterSchedule.matchAll(spec.re));
     for (const m of matches) {
-      const d = spec.toDirective(m);
-      if (d) directives.push(d);
+      directives.push(spec.toDirective(m));
     }
   }
 
@@ -437,9 +427,8 @@ export function classifyLLMOutput(text: string): ClassificationResult {
   for (const spec of DATA_TAGS) cleanedText = cleanedText.replace(spec.re, '');
   for (const spec of SIDE_EFFECT_TAGS) cleanedText = cleanedText.replace(spec.re, '');
   cleanedText = cleanedText.trim();
-  const sanitizedBody = sanitizeForNotification(cleanedText);
 
-  return { kind: 'finish', cleanedText, sanitizedBody, directives };
+  return { kind: 'finish', cleanedText, directives };
 }
 
 /**

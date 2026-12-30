@@ -4,10 +4,13 @@ import { withoutPetObservation } from './activityBackup';
 import { HELP_HISTORY_KEY, helpTextHistory } from './sullyHelpBackup';
 import type { FullBackupData } from '../types';
 import { blobToDataUrl } from './blobRef';
+import { indexSizeMatches } from './blobBytes';
 import { createRestoreImageCache, readBlobsIndex } from './backupBlobs';
 import { assertBackupStillReadable, createDamagedPictureGuard, loadAllBackupFields, pendingBackupField, shardFileName } from './backupFormat';
 import { restoreVoiceMessageBlobs } from './voiceMessageBackup';
-import { restoreSARLocalBackup } from './vrWorld/sarBackup';
+import { restoreSARLocalBackup, takeLegacyMarketMirror } from './vrWorld/sarBackup';
+import { documentEntries, filterBackupMirror, isChatDraft } from './localDocumentBackup';
+import { LEGACY_MARKET_KEY, MARKET_RECORD_ID } from './vrWorld/marketStore';
 import { canMigrateLocalKey } from './independentUserImport';
 import { validatedProgressEntries } from './memoryPalace/backupProgress';
 import { importUserSpaces, isOpaqueStore, mapOpaqueRow, writeSpaceVectorPage, type ImportUserSpacesOptions } from './userSpaceBackup';
@@ -55,7 +58,7 @@ function needsPacking(value: any): boolean {
 }
 
 /** Expose the old ZIP as a user-space archive, keeping the shared validation and ID remapping path. */
-export async function importLegacyAsIndependentUser(data: FullBackupData, zip: any | null, hooks: Pick<ImportUserSpacesOptions, 'onBeforeWrite' | 'onRolledBack' | 'onDamagedAsset' | 'onProgress'> = {}) {
+export async function importLegacyAsIndependentUser(data: FullBackupData, zip: any | null, hooks: Pick<ImportUserSpacesOptions, 'onBeforeWrite' | 'onRolledBack' | 'onDamagedAsset' | 'onOutdatedCustomApps' | 'onProgress'> = {}) {
     if (data.collaborationBackupMode === 'media_only' || !Array.isArray(data.characters)) {
         throw new Error('独立用户迁入需要整合或文字备份，媒体补图包不包含完整存档');
     }
@@ -149,7 +152,7 @@ export async function importLegacyAsIndependentUser(data: FullBackupData, zip: a
         if (Array.isArray(value)) { const out = []; for (const item of value) out.push(await encode(item, page)); return out; }
         if (value && typeof value === 'object') {
             const out: Record<string, any> = Object.create(null);
-            for (const [key, item] of Object.entries(value)) out[key] = await encode(item, page);
+            for (const [key, item] of Object.entries(value)) out[key] = isChatDraft(key) ? item : await encode(item, page);
             return out;
         }
         return value;
@@ -190,7 +193,7 @@ export async function importLegacyAsIndependentUser(data: FullBackupData, zip: a
     }));
     const assets = new Map((tables.assets || []).map(row => [row.id, row]));
     const saveAsset = (id: string, value: any, json = false) => { if (value !== undefined) assets.set(id, { id, data: json ? JSON.stringify(value) : value }); };
-    for (const row of data.activityTextAssets || []) assets.set(row.id, row);
+    for (const row of [...data.textAssets || [], ...data.activityTextAssets || []]) assets.set(row.id, row);
     if (data.helpDeskHistory !== undefined) saveAsset(HELP_HISTORY_KEY, helpTextHistory(data.helpDeskHistory));
     saveAsset('friend_feed_v1', data.friendFeed, true);
     saveAsset('content_favorites_index_v1', data.contentFavoritesIndex);
@@ -239,12 +242,27 @@ export async function importLegacyAsIndependentUser(data: FullBackupData, zip: a
     put(STORY_THEATER_APPEARANCE_STORAGE_KEY, data.storyTheaterAppearance);
     // 开着是缺省（不存键），只有关掉才写 'off'，所以不能走上面 String(value) 的通用映射。
     if (data.usageReminderEnabled === false) put(USAGE_REMINDER_KEY, 'off');
-    restoreSARLocalBackup(data.sarLocalState, { replaceMissing: false }, { getItem: key => local[key] ?? null, setItem: (key, value) => put(key, value), removeItem: key => { delete local[key]; } });
+    // 单人包显式的 SAR 存档优先，其次是表内记录（含清空标记）。只有更老的包才需要从镜像找回。
+    const mirrored = takeLegacyMarketMirror(assets.get('ls_mirror_v1'));
+    const documents = documentEntries(data.localDocuments);
+    const fallback = filterBackupMirror(assets.get('ls_mirror_v1'), documents, undefined, !!data.sarLocalState);
+    for (const [key, value] of Object.entries({ ...fallback, ...documents })) put(key, value);
+    const market = tables.vr_settings?.find(row => row.id === MARKET_RECORD_ID);
+    if (typeof market?.raw === 'string') local[LEGACY_MARKET_KEY] = market.raw;
+    else if (!market && !data.sarLocalState && mirrored !== undefined) local[LEGACY_MARKET_KEY] = mirrored;
+    restoreSARLocalBackup(data.sarLocalState, { replaceMissing: false, skipEmbeddedCommerce: true }, { getItem: key => local[key] ?? null, setItem: (key, value) => put(key, value), removeItem: key => { delete local[key]; } });
+    const raw = local[LEGACY_MARKET_KEY];
+    delete local[LEGACY_MARKET_KEY];
+    if (raw !== undefined) {
+        if (market) tables.vr_settings = tables.vr_settings.filter(row => row !== market);
+        (tables.vr_settings ||= []).push({ id: MARKET_RECORD_ID, raw });
+    }
 
     for (const asset of data.collaborationAssetIndex || []) {
         if (!asset.path?.startsWith('collaboration/assets/') || !zip?.file(asset.path)) throw new Error('备份协同文件缺失');
-        const bytes = await zip.file(asset.path).async('uint8array');
-        if (bytes.byteLength !== asset.size) throw new Error('备份协同文件不完整');
+        const bytes = await readPicture(asset.path, `collaboration:${asset.id}`);
+        if (!bytes) continue;
+        if (!indexSizeMatches(asset.size, bytes.byteLength)) { hooks.onDamagedAsset?.(`collaboration:${asset.id}`, { kind: 'attachment' }); continue; }
         (tables.collab_assets ||= []).push({ id: asset.id, createdAt: asset.createdAt, blob: new Blob([bytes], { type: asset.mimeType }) });
     }
     const stores: Record<string, string[]> = Object.create(null);
@@ -260,7 +278,7 @@ export async function importLegacyAsIndependentUser(data: FullBackupData, zip: a
         ...entry, path: aliasBinary(`blobs/${entry.id}`),
     })) : [];
     let staging: BackupArchiveWriter | undefined;
-    const getWriter = async () => staging ??= await openBackupArchiveWriter({ limitMemoryFallback: true });
+    const getWriter = async () => staging ??= await openBackupArchiveWriter();
     let staged: BackupArchiveFile | undefined, stagedZip: BackupZipReader | undefined;
     try {
         for (const [field, { pages, count, fromShards }] of paged) {

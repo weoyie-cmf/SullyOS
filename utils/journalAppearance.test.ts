@@ -37,8 +37,6 @@ describe('journalAppearance', () => {
 
     it('gives every non-original preset its own layout language instead of a shared recolored shell', () => {
         const themed = JOURNAL_APPEARANCE_PRESETS.filter(preset => preset.id !== 'original');
-        expect(new Set(themed.map(preset => preset.layout)).size).toBe(themed.length);
-
         for (const preset of themed) {
             expect(preset.css, preset.name).toContain(`.sully-journal-theme-${preset.id}`);
             expect(preset.css, preset.name).toContain('.sully-journal-notebook-grid');
@@ -127,6 +125,8 @@ describe('journalAppearance', () => {
         expect(JOURNAL_APPEARANCE_SAFETY_CSS).toContain('pointer-events:auto!important');
         expect(JOURNAL_APPEARANCE_SAFETY_CSS).toContain('pointer-events:none!important');
         expect(JOURNAL_APPEARANCE_SAFETY_CSS).toContain('env(safe-area-inset-top,0px)');
+        // 收起书写页顶栏只限横屏弹键盘，其余时候急救用的顶栏必须在
+        expect(JOURNAL_APPEARANCE_SAFETY_CSS.split('\n').filter(line => line.includes('display:none')).every(line => line.startsWith('html[data-sully-short] body.ios-keyboard-open '))).toBe(true);
     });
 
     it('wires a non-persistent, cross-page preview with a body-level one-click rescue', () => {

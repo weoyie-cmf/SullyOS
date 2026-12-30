@@ -18,7 +18,7 @@ import SystemErrorDiagnosticDetails from '../SystemErrorDiagnosticDetails';
  * 与右下角的 BuildBadge 不同：BuildBadge 只在 dev / fork 构建可见（正式版树摇掉），
  * 这里在**所有**构建（含正式版）里都低调显示，方便用户截图报障时附带版本上下文：
  *   - APP_VERSION：手工维护的产品版本名，发版前改 utils/buildInfo.ts
- *   - 平台：网页版 / 安卓 / iOS TF
+ *   - 平台：网页版 / 安卓 / iOS TF / iOS
  *   - 构建号：安装包才有，原生壳报的「版本 (构建号)」，iOS 即 Xcode 的 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION
  *   - 离线缓存：运行时向 Service Worker 查询的 SW_VERSION
  *   - 代码：vite.config 注入的 __BUILD_BRANCH__@__BUILD_COMMIT__
@@ -26,7 +26,8 @@ import SystemErrorDiagnosticDetails from '../SystemErrorDiagnosticDetails';
  *
  * iOS 包没有 Service Worker（WKWebView 不支持），不显示离线缓存、也不查询不上报：
  * 查了只会得到「无应答」，把这项统计的分母冲淡。
- * iOS 的平台写「iOS TF」：目前只走 TestFlight 分发；Xcode 直装的开发包分不出来，同样显示 TF。
+ * iOS 的平台按构建变量写：给 App Store 的构建（VITE_IOS_STORE=1，见 docs/ios-package.md）显示「iOS」，其余显示「iOS TF」；
+ * Xcode 直装的开发包分不出来，同样显示 TF。
  *
  * 构建全局（__BUILD_BRANCH__ 等）由 vite define 始终注入，prod 也有值，
  * 所以无需任何 dev 条件判断。SW 未注册 / 未响应时 sw 显示 '?'。
@@ -42,11 +43,11 @@ const TAP_RESET_MS = 2000;
 const IS_NATIVE = (() => {
     try { return Capacitor.isNativePlatform(); } catch { return false; }
 })();
-const PLATFORM_LABEL = IS_IOS_PACKAGE ? 'iOS TF' : IS_NATIVE ? '安卓' : '网页版';
+const PLATFORM_LABEL = IS_IOS_PACKAGE ? (import.meta.env.VITE_IOS_STORE === '1' ? 'iOS' : 'iOS TF') : IS_NATIVE ? '安卓' : '网页版';
 
 const InfoRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
     <>
-        <dt className="text-slate-400">{label}</dt>
+        <dt className="text-slate-500">{label}</dt>
         <dd className="min-w-0 truncate font-mono text-slate-500" title={value}>{value}</dd>
     </>
 );
@@ -116,7 +117,7 @@ const VersionInfo: React.FC = () => {
             showHint('🔧 调试面板已解锁（刷新即关闭）', 2600);
             return;
         }
-        if (remaining <= 2) showHint(`还差 ${remaining} 下…`, TAP_RESET_MS);
+        if (remaining <= 2) showHint(`再点击 ${remaining} 次…`, TAP_RESET_MS);
         // 间隔超过 TAP_RESET_MS 没继续点就重置计数。
         tapTimerRef.current = window.setTimeout(() => { tapCountRef.current = 0; }, TAP_RESET_MS);
     };
@@ -126,11 +127,11 @@ const VersionInfo: React.FC = () => {
             <button
                 type="button"
                 onClick={handleVersionTap}
-                className="text-[10px] text-slate-400 font-mono tracking-wider"
+                className="text-[11px] text-slate-500 font-mono tracking-wider"
             >
                 {APP_VERSION.replace(' (', ' · ').replace(/\)$/, '')}
             </button>
-            <dl className="grid w-full max-w-[17rem] grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-2xl border border-slate-100 bg-slate-50/80 px-4 py-2.5 text-[10px] leading-relaxed">
+            <dl className="grid w-full max-w-[17rem] grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-2xl border border-slate-100 bg-slate-50/80 px-4 py-2.5 text-[11px] leading-relaxed">
                 <InfoRow label="平台" value={PLATFORM_LABEL} />
                 {IS_NATIVE && <InfoRow label="构建号" value={nativeBuild} />}
                 {!IS_IOS_PACKAGE && <InfoRow label="离线缓存" value={`sw ${swVersion}`} />}
@@ -138,7 +139,7 @@ const VersionInfo: React.FC = () => {
                 <InfoRow label="打包于" value={BUILD_TIME_LABEL} />
             </dl>
             {hint && (
-                <div className="text-[9px] font-mono text-amber-500/80 tracking-normal normal-case">
+                <div className="text-xs font-mono text-amber-700 tracking-normal normal-case">
                     {hint}
                 </div>
             )}

@@ -17,9 +17,12 @@ import type { APIConfig, SttProvider } from '../types';
 import { normalizeApiKey } from './minimaxApiKey';
 import { getMinimaxRegion, normalizeMinimaxRegion } from './minimaxEndpoint';
 import { getProxyWorkerUrl } from './proxyWorker';
+import { IS_PACKAGED_APP } from './iosPackage';
+import { allowInSettings } from './platformWording';
 import { isStaticWebDeployment } from './staticWebDeployment';
 import { formatUnknownError } from './errorSelfCheck';
 import { summarizeHtmlErrorBody } from './networkFailureDiagnosis';
+import { logShownInPlace } from './requestFailure';
 
 export interface SttCallbacks {
   /** Keep the same microphone take for playback when composing a chat voice message. */
@@ -34,6 +37,11 @@ export interface SttCallbacks {
   onError?: (message: string) => void;
   /** Fired when the session ends for any reason (success, error, or stop). */
   onEnd?: () => void;
+  /**
+   * 会话对象要等收到声音才交出，在那之前用它得知用户已经结束。
+   * cancelled 是不要了：静默释放。finished 是以为说完了：不再重开麦克风，但要告诉用户没有录到。
+   */
+  ended?: () => 'cancelled' | 'finished' | undefined;
 }
 
 export interface SttSession {
@@ -51,7 +59,7 @@ export interface SttProviderOption {
 }
 
 export const STT_PROVIDER_OPTIONS: SttProviderOption[] = [
-  { id: 'doubao', label: '豆包流式语音识别 2.0', shortLabel: '豆包', desc: '边说边转写', keyHint: '请先填写豆包语音 Key' },
+  { id: 'doubao', label: '豆包流式语音识别 2.0', shortLabel: '豆包', desc: '实时转写', keyHint: '请先填写豆包语音 Key' },
   {
     id: 'minimax',
     label: 'MiniMax ASR',
@@ -166,8 +174,8 @@ export const isAudioRecordingSupported = (): boolean =>
   typeof navigator.mediaDevices.getUserMedia === 'function';
 
 const microphoneError = (raw: string): string => {
-  if (/not.?allowed|permission|denied/i.test(raw)) return '麦克风权限被拒绝，请在浏览器或系统设置里放行';
-  if (/not.?found|audio-capture/i.test(raw)) return '找不到可用麦克风';
+  if (/not.?allowed|permission|denied/i.test(raw)) return IS_PACKAGED_APP ? `麦克风权限被拒绝，${allowInSettings('使用麦克风')}` : '麦克风权限被拒绝，请在浏览器或系统设置中允许';
+  if (/not.?found|audio-capture/i.test(raw)) return '未找到可用的麦克风';
   return `无法启动麦克风（${raw}）`;
 };
 
@@ -460,30 +468,22 @@ export async function transcribeAudioWithProvider(
 
 const MAX_RECORDING_MS = 60_000;
 const MIN_RECORDING_SAMPLES_AT_16K = 3200; // ~0.2s
-const MIC_READY_TIMEOUT_MS = 3000;
+// 三段等待：正常启动；暂停再恢复音频处理之后；重开麦克风之后。蓝牙耳机开麦要一两秒，前两段合计不宜少于 3 秒。
+const MIC_READY_MS = 1000;
+const MIC_RESUMED_MS = 2000;
+const MIC_REOPENED_MS = 2500;
+// suspend 之后立刻 resume，iOS 可能不重启音频设备
+const RESUME_DELAY_MS = 200;
 
-const startApiStt = async (
-  provider: 'minimax' | 'fishaudio' | 'elevenlabs',
-  lang: string,
-  apiConfig: Partial<APIConfig> | null | undefined,
-  cb: SttCallbacks,
-): Promise<SttSession> => {
-  if (!isAudioRecordingSupported()) {
-    cb.onError?.('当前环境不支持麦克风录音，请检查浏览器权限或改用 HTTPS 访问');
-    cb.onEnd?.();
-    return { stop: () => {} };
-  }
+const getAudioContextClass = (): typeof AudioContext | undefined =>
+  (window as any).AudioContext || (window as any).webkitAudioContext;
 
-  const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
-  if (!AudioCtx) {
-    cb.onError?.('当前浏览器不支持 WebAudio 录音');
-    cb.onEnd?.();
-    return { stop: () => {} };
-  }
-
+/** 打开麦克风并接好录音管线。返回时不保证有声音，由 waitForSound 确认。 */
+const openMicPipeline = async (AudioCtx: typeof AudioContext) => {
   // 必须趁还在点按的手势里建好并 resume：iOS（尤其 Edge 等第三方浏览器）等麦克风授权弹窗过后
   // 再建，AudioContext 常停在 suspended，整段录音一帧都收不到，松手只得到「录音时间太短」。
-  const audioCtx: AudioContext = new AudioCtx();
+  const audioCtx = new AudioCtx();
+  // resume / suspend / close 的失败都不单独处理：有没有声音由 waitForSound 判断，状态写进 describe
   audioCtx.resume().catch(() => {});
 
   let stream: MediaStream;
@@ -495,83 +495,158 @@ const startApiStt = async (
         autoGainControl: true,
       },
     });
-  } catch (e: any) {
+  } catch (error) {
     audioCtx.close().catch(() => {});
-    cb.onError?.(microphoneError(e?.name || e?.message || 'unknown'));
-    cb.onEnd?.();
-    return { stop: () => {} };
+    throw error;
   }
   // 授权弹窗、开麦切换音频会话都可能把它打断。不 await：处于打断状态时 resume 可能一直不返回。
   if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
 
-  const source = audioCtx.createMediaStreamSource(stream);
-  const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  let source: MediaStreamAudioSourceNode;
+  let processor: ScriptProcessorNode;
+  try {
+    source = audioCtx.createMediaStreamSource(stream);
+    processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  } catch (error) {
+    stream.getTracks().forEach((t) => t.stop());
+    audioCtx.close().catch(() => {});
+    throw error;
+  }
   const track = stream.getAudioTracks()[0];
-  const recordedChunks: Float32Array[] = [];
-  let totalSamples = 0;
-  let stopped = false;
+  const chunks: Float32Array[] = [];
+  let samples = 0;
+  let released = false;
   let markFlowing: (() => void) | undefined;
 
   processor.onaudioprocess = (event: AudioProcessingEvent) => {
-    if (stopped) return;
-    const input = event.inputBuffer.getChannelData(0);
-    const copy = new Float32Array(input.length);
-    copy.set(input);
-    recordedChunks.push(copy);
-    totalSamples += copy.length;
-    markFlowing?.();
+    if (released) return;
+    const copy = new Float32Array(event.inputBuffer.getChannelData(0));
+    chunks.push(copy);
+    samples += copy.length;
+    // iOS 音频会话被打断后可能交出静音或已结束的轨道，帧照样会来，但全是空的。
+    if (track?.readyState === 'live' && !track.muted) markFlowing?.();
   };
-
   source.connect(processor);
   processor.connect(audioCtx.destination);
 
-  const release = () => {
-    stopped = true;
-    try {
-      processor.disconnect();
-      source.disconnect();
-    } catch { /* ignore */ }
-    stream.getTracks().forEach((t) => t.stop());
-    audioCtx.close().catch(() => {});
+  return {
+    chunks,
+    sampleRate: audioCtx.sampleRate || 48000,
+    samples: () => samples,
+    waitForSound: (ms: number) => new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => { markFlowing = undefined; resolve(false); }, ms);
+      markFlowing = () => { window.clearTimeout(timer); markFlowing = undefined; resolve(true); };
+    }),
+    restartAudio: () => {
+      audioCtx.suspend().catch(() => {});
+      window.setTimeout(() => { if (!released) audioCtx.resume().catch(() => {}); }, RESUME_DELAY_MS);
+    },
+    /** 时钟停在 0 而状态是 running，就是音频处理卡死；静音则是系统没把麦克风交出来。 */
+    describe: () => `音频处理 ${audioCtx.state}（时钟 ${(audioCtx.currentTime ?? 0).toFixed(1)}s），麦克风 ${track?.readyState ?? '无'}${track?.muted ? '、被静音' : ''}，已收 ${samples} 个采样`,
+    release: () => {
+      if (released) return;
+      released = true;
+      try {
+        processor.disconnect();
+        source.disconnect();
+      } catch { /* 已经断开 */ }
+      stream.getTracks().forEach((t) => t.stop());
+      audioCtx.close().catch(() => {});
+    },
   };
+};
 
-  // 收到第一帧真实声音才告诉界面「在录了」，免得用户对着一条没在收音的管线说完一整段。
-  const flowing = await new Promise<boolean>((resolve) => {
-    const timer = window.setTimeout(() => resolve(false), MIC_READY_TIMEOUT_MS);
-    markFlowing = () => {
-      // iOS 音频会话被打断后可能交出静音或已结束的轨道，帧照样会来，但全是空的。
-      if (track?.readyState !== 'live' || track.muted) return;
-      window.clearTimeout(timer);
-      markFlowing = undefined;
-      resolve(true);
-    };
-  });
-  if (!flowing) {
-    console.warn('[STT] 麦克风没有送来声音', { context: audioCtx.state, track: track?.readyState, muted: track?.muted });
-    release();
-    cb.onError?.('麦克风没有开始收音，请再试一次');
+const startApiStt = async (
+  provider: 'minimax' | 'fishaudio' | 'elevenlabs',
+  lang: string,
+  apiConfig: Partial<APIConfig> | null | undefined,
+  cb: SttCallbacks,
+): Promise<SttSession> => {
+  const endWithoutSession = (message?: string): SttSession => {
+    if (message) cb.onError?.(message);
     cb.onEnd?.();
     return { stop: () => {} };
+  };
+  if (!isAudioRecordingSupported()) {
+    return endWithoutSession(IS_PACKAGED_APP ? '当前设备无法使用麦克风录音' : '当前环境不支持麦克风录音，请检查浏览器权限或改用 HTTPS 访问');
   }
+  const AudioCtx = getAudioContextClass();
+  if (!AudioCtx) return endWithoutSession('当前环境不支持录音');
+
+  // 收到第一帧真实声音才告诉界面「在录了」，免得用户对着一条没在收音的管线说完一整段。
+  // iOS 网页切后台再回来，音频处理可能卡死（WebKit 263627、281566），再按多少次都一样，所以在这一次按住里自己恢复：
+  // 先暂停再恢复，仍无声就连麦克风一起重开。重开可能再次弹出授权，因此放在后面。
+  let mic: Awaited<ReturnType<typeof openMicPipeline>>;
+  const attempts: string[] = [];
+  // 切到后台时系统会静音麦克风，收不到声音不算故障
+  const hasLeft = () => cb.ended?.() === 'cancelled' || (typeof document !== 'undefined' && document.hidden);
+  const missedSpeech = () => {
+    mic.release();
+    logShownInPlace('[STT] 用户结束时麦克风仍未开好', new Error(attempts.join('；')));
+    return endWithoutSession('麦克风未能及时启动，请重试，并在录音开始后说话');
+  };
+  try {
+    mic = await openMicPipeline(AudioCtx);
+    let flowing = await mic.waitForSound(MIC_READY_MS);
+    if (!flowing) {
+      attempts.push(`启动后：${mic.describe()}`);
+      mic.restartAudio();
+      flowing = await mic.waitForSound(MIC_RESUMED_MS);
+    }
+    if (!flowing) {
+      attempts.push(`恢复音频处理后：${mic.describe()}`);
+      mic.release();
+      // 用户已经结束或离开，不该再请求授权
+      if (hasLeft()) return endWithoutSession();
+      if (cb.ended?.()) return missedSpeech();
+      mic = await openMicPipeline(AudioCtx);
+      flowing = await mic.waitForSound(MIC_REOPENED_MS);
+    }
+    if (!flowing) {
+      attempts.push(`重开麦克风后：${mic.describe()}`);
+      mic.release();
+      if (hasLeft()) return endWithoutSession();
+      logShownInPlace('[STT] 麦克风未能收音，自动恢复无效', new Error(attempts.join('；')));
+      return endWithoutSession(`麦克风未能收音，请完全关闭${IS_PACKAGED_APP ? ' App ' : '应用或浏览器'}后重新打开`);
+    }
+  } catch (e: any) {
+    if (hasLeft()) {
+      console.warn('[STT] 用户离开后麦克风启动失败', e);
+      return endWithoutSession();
+    }
+    if (attempts.length) logShownInPlace(`[STT] 重开麦克风失败（${attempts.join('；')}）`, e);
+    else console.warn('[STT] 麦克风启动失败', e);
+    return endWithoutSession(microphoneError(e?.name || e?.message || 'unknown'));
+  }
+  if (cb.ended?.() === 'cancelled') {
+    mic.release();
+    return endWithoutSession();
+  }
+  // 恢复期间就结束了：说的话都没录到，别交给转写再报「录音时间过短」
+  if (attempts.length && cb.ended?.()) return missedSpeech();
+  if (attempts.length) console.warn(`[STT] 麦克风自动恢复成功（${attempts.join('；')}）`);
   cb.onListening?.();
 
+  let stopped = false;
   const stopRecordingAndTranscribe = async (discard = false) => {
     if (stopped) return;
+    stopped = true;
     window.clearTimeout(autoStopTimer);
-    const sampleRate = audioCtx.sampleRate || 48000;
-    release();
+    const { sampleRate, chunks } = mic;
+    const totalSamples = mic.samples();
+    mic.release();
 
     if (discard) return;
     const merged = new Float32Array(totalSamples);
     let offset = 0;
-    for (const chunk of recordedChunks) {
+    for (const chunk of chunks) {
       merged.set(chunk, offset);
       offset += chunk.length;
     }
 
     const estimated16kSamples = Math.round((totalSamples / sampleRate) * 16000);
     if (estimated16kSamples < MIN_RECORDING_SAMPLES_AT_16K) {
-      cb.onError?.('录音时间太短，请再说一次');
+      cb.onError?.('录音时间过短，请重新录音');
       cb.onEnd?.();
       return;
     }
@@ -584,7 +659,7 @@ const startApiStt = async (
         cb.onRecording?.(wavBlob);
         cb.onFinal?.(transcript);
       } else {
-        cb.onError?.('没听清刚才那句话，请靠近麦克风再试一次');
+        cb.onError?.('未能识别语音，请靠近麦克风后重试');
       }
     } catch (err: any) {
       cb.onError?.(err?.message || '语音转写失败');
@@ -630,7 +705,7 @@ export const startStt = async (
       if (text && (!cb.onRecording || chunks.length)) {
         if (cb.onRecording) cb.onRecording(pcmWave(chunks, 16000));
         cb.onFinal?.(text);
-      } else if (cb.onRecording) cb.onError?.('没听清刚才那句话，请再试一次');
+      } else if (cb.onRecording) cb.onError?.('未能识别语音，请重试');
       cb.onEnd?.();
     };
     const publish = () => cb.onPartial?.(confirmed + partial);

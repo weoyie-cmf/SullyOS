@@ -18,7 +18,7 @@
 5. 「适用聊天」默认通用（所有私聊和群聊）；可把服务器绑定给指定角色或群聊
    （典型场景：游戏 MCP 只交给主持群，其他聊天看不到这批工具）
 
-用户空间共用服务器连接与工具配置，各自保存「可用聊天」。新空间不会自动获得工具，需选择角色/群聊，或明确点「通用（当前用户的所有聊天）」。取消最后一个绑定、选择「暂不分配」均表示无人可用，不回退通用。内部使用保留的未分配标识兼容原有空数组=通用协议。
+用户空间共用服务器连接与工具配置，各自保存「适用聊天」。新空间不会自动获得工具，需选择角色/群聊，或明确点「通用（当前用户的所有聊天）」。取消最后一个绑定、选择「暂不分配」均表示无人可用，不回退通用。内部使用保留的未分配标识兼容原有空数组=通用协议。
 
 「聊天模型支持工具调用」默认开启。若你明确知道当前模型或中转不支持 OpenAI
 function calling（例如携带 `tools` 就报 401），关闭它后首轮会直接走文字兼容模式，
@@ -36,6 +36,7 @@ function calling（例如携带 `tools` 就报 401），关闭它后首轮会直
 | **自己的 Cloudflare Worker** | 云端 MCP + 手机/不想在电脑跑东西 | 部署 [`worker/mcp-proxy/`](../worker/mcp-proxy/README.md) 到**自己的** CF 账号，代理 URL 填 Worker 地址，建议设 `PROXY_KEY` 防白嫖 |
 
 代理约定统一为 `<代理URL>?target=<url-encoded 服务器URL>`（可选 `X-Proxy-Key` 头）。
+`worker/mcp-proxy` 也给自定义 App 的联网请求用（[`custom-apps.md`](./custom-apps.md)「联网」），可以在应用管理里一键部署，装出来的 Worker 名叫 `sullyos-proxy`；两边的代理设置各存各的，同一个代理的地址和密钥可以两边都填。改 `worker.js` 的约定时两边一起看。
 **刻意不走中心 sfworker**：MCP 流量含用户的 Bearer Token / 自定义鉴权头，不应该经过项目方服务器。这条管的是客户端调用 MCP 服务器这一段。开了主动消息 2.0 时，MCP 配置（含 token 和自定义请求头）会同步到用户自己的 Worker，Worker 能解开；开了大陆连接优化时，这次同步经过官方中转（见下文「amsg2 后台路径」）。内置的麦当劳、瑞幸客户端不归这里管，它们经官方主代理 `/mcp/mcd`、`/mcp/luckin` 转发。
 
 ## 代码地图
@@ -50,7 +51,7 @@ function calling（例如携带 `tools` 就报 401），关闭它后首轮会直
 | tools 注入 + 客户端工具循环（与瑞幸共用骨架） | `hooks/useChatAI.ts` |
 | 群聊 tools 注入 + 客户端工具循环 | `utils/groupChat/mcp.ts`、`apps/GroupChat.tsx` |
 | 协同工作 tools 注入、结果回传与停止 | `features/collaboration/engine.ts`、`features/collaboration/mcp.ts` |
-| 备份导出/导入 | `utils/db.ts`（`mcpLocal` 段）+ `types.ts` `FullBackupData.mcpLocal` |
+| 备份导出/导入 | 随本地设置进出（`utils/userSpaceBackup.ts`）；旧的单用户备份在 `utils/db.ts` 的 `mcpLocal` 段恢复 |
 | 本地 CORS 代理（支持 `?target=` 通用模式） | `scripts/mcp-proxy.mjs` |
 | 用户自部署 Worker 代理 | `worker/mcp-proxy/` |
 
@@ -63,9 +64,9 @@ function calling（例如携带 `tools` 就报 401），关闭它后首轮会直
   会把调用写成正文文字（`ask_question("SullyOS")` / `ask_question: SullyOS`），
   `extractTextFakedMcpCalls` 只认已启用服务器的真实工具名（暴露名/原名都认，
   括号/JSON/kwargs/冒号行四种形态），系统代为执行后把结果喂回去让角色重说，
-  `executedSig` 防复读重执行。**所以不要求模型支持 function calling**，支持的
+  `lastExecutedSig` 防复读重执行。**所以不要求模型支持 function calling**，支持的
   走第一层（更稳），不支持的落第二层。
-- **流式 tool_calls 必须重组**。`safeApi.ts` 的 `parseSseToCompletion` 会把
+- **流式 tool_calls 必须重组**。`sseCompletion.ts` 的 `parseSseToCompletion` 会把
   `delta.tool_calls` 分片按 index 分组、arguments 逐片拼接——改这里时别弄丢，
   否则开 stream 的用户工具调用会被静默吞掉（症状就是"角色说要查但没动静"）。
 - **工具清单读持久化结果，不在聊天路径发网络请求**。`tools/list` 只在设置里
@@ -74,8 +75,9 @@ function calling（例如携带 `tools` 就报 401），关闭它后首轮会直
   名可能带点号；跨服务器还会重名。`buildMcpOpenAITools()` 返回
   `resolve: Map<暴露名, {server, toolName}>`，执行时必须经它换回真实名。
 - **本地聊天路径的 MCP 模式本轮禁 thinking**
-  （`toolModeActive`，Gemini 系 "thinking + tools" 同发会 400）——与
-  瑞幸/麦当劳既有约束一致，设置卡片里已向用户说明。
+  （`toolModeActive`，有的 Gemini 接口对 "thinking + tools" 同发回 400）——与
+  瑞幸/麦当劳既有约束一致，设置卡片里已向用户说明。用户指定了推理强度的 Gemini 照发，
+  见 [`reasoning-effort.md`](./reasoning-effort.md#带工具的请求)。
 - **即时对话路径下 MCP 由 amsg worker 云端执行**：主动消息 2.0 的即时对话（见
   `plans/amsg2-instant-chat-contract.md`）刻意不把 MCP 排除在外——worker fire 时自己解析 `tool_config`、直连用户配置的 MCP 服务器，
   工具说明块与凭据都由 worker 侧统一供给（客户端这次 POST 顺手把 `tool_config` 传上去）。

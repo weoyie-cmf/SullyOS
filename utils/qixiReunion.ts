@@ -2,18 +2,17 @@ import { APIConfig, CharacterProfile, UserProfile } from '../types';
 import { ContextBuilder } from './context';
 import { QixiMemoryBundle, QixiSceneId } from './qixiMemoryBundle';
 import { safeFetchJson } from './safeApi';
+import { logShownInPlace, readFailureAdvice } from './requestFailure';
 import { parseQixiJsonObject } from './qixiJson';
 
 export const QIXI_PART3_TIMEOUT_MS = 600_000;
 
-export type QixiPortraitType = 'live2d' | 'meeting' | 'static' | 'chibi';
+export type QixiPortraitType = 'meeting' | 'static' | 'chibi';
 export type QixiPortraitStage = 'arrival' | 'reflection' | 'blessing' | 'promise';
 export type QixiPortraitLineGroup = 'reunion' | 'metaReflection' | 'companionshipReflection' | 'blessing' | 'invitation';
 
 export interface QixiPortraitPlan {
     resourceType: QixiPortraitType;
-    live2dActionIds: string[];
-    live2dActionDescription: string;
     meetingExpressionKeys: string[];
 }
 
@@ -76,8 +75,6 @@ export function resolveQixiPortraitPlan(char: CharacterProfile): QixiPortraitPla
             : 'static';
     return {
         resourceType,
-        live2dActionIds: [],
-        live2dActionDescription: '',
         meetingExpressionKeys: meetingKeys,
     };
 }
@@ -465,27 +462,14 @@ portrait.stages 为以下三个阶段分别选择资源参数：
 }`;
 }
 
-export function buildQixiPromisePrompt(
+function buildQixiPromisePrompt(
     char: CharacterProfile,
     user: UserProfile,
-    reunion: QixiReunionBundle,
     portraitPlan: QixiPortraitPlan,
-    sameResponse = false,
 ): string {
-    const previousLines = [
-        ...reunion.reunion.lines,
-        ...reunion.metaReflection,
-        ...reunion.companionshipReflection,
-        ...reunion.blessing,
-    ].map(line => `- ${line}`).join('\n');
-
-    const previousContext = sameResponse
-        ? `你就是 ${char.name}。你将在同一个 JSON 中先完成“终于抵达彼此”的台词；把那些刚生成的 reunion、reflection 与 blessing 视为已经说过的话。`
-        : `你就是 ${char.name}。你刚刚终于见到了 ${user.name}，并已经对 ta 说过这些话：\n${previousLines}`;
-
     return `### 七夕活动最终见面 · Part 2：最后的约定
 
-${previousContext}
+你就是 ${char.name}。你将在同一个 JSON 中先完成“终于抵达彼此”的台词；把那些刚生成的 reunion、reflection 与 blessing 视为已经说过的话。
 
 不要复述这些内容。现在只完成最后一个很小的仪式。
 
@@ -551,12 +535,11 @@ export function buildQixiFinalePrompt(
     journey: QixiJourneyBeat[],
     portraitPlan: QixiPortraitPlan,
 ): string {
-    const fallback = createQixiReunionFallback(char, user, portraitPlan);
     return `${buildQixiReunionPrompt(char, user, memoryBundle, journey, portraitPlan)}
 
 ---
 
-${buildQixiPromisePrompt(char, user, fallback, portraitPlan, true)}
+${buildQixiPromisePrompt(char, user, portraitPlan)}
 
 # 同一次调用的合并输出规则
 
@@ -603,7 +586,7 @@ export async function prepareQixiReunion(
 ): Promise<QixiReunionBundle> {
 
     const fallback = createQixiReunionFallback(char, user, portraitPlan);
-    if (!apiConfig.baseUrl || !apiConfig.apiKey || !apiConfig.model) throw new Error('Part 3 无法生成：请先配置可用的模型 API。');
+    if (!apiConfig.baseUrl || !apiConfig.apiKey || !apiConfig.model) throw new Error('尚未配置 API。请在「设置」中填写后重试。');
     const memoryChar = { ...char, memoryPalaceInjection: '', roomPlatesInjection: '' };
     const characterContextInput = { char: memoryChar, user, includeDetailedMemories: true };
 
@@ -626,6 +609,7 @@ export async function prepareQixiReunion(
                     stream: true,
                 }),
                 __sullyFixedOutputLimit: true,
+                __sullyShownInPlace: true,
             },
             0,
             QIXI_PART3_TIMEOUT_MS,
@@ -645,10 +629,11 @@ export async function prepareQixiReunion(
         const parsed = parsedReunion && typeof content === 'string'
             ? parseQixiPromise(content, parsedReunion, portraitPlan, knowsTechnicalIdentity)
             : null;
-        if (!parsed) throw new Error('最终见面与约定内容格式无效。');
+        if (!parsed) throw new Error('最终见面与约定的内容格式有误。请重新生成此部分。', { cause: `finish_reason=${data?.choices?.[0]?.finish_reason || 'unknown'}, output_chars=${typeof content === 'string' ? content.length : 0}` });
         return parsed;
     } catch (error: any) {
-        console.warn('[Qixi] finale generation failed:', error?.message || error);
-        throw new Error(error?.message || 'Part 3 最终见面与约定生成失败，请手动重新生成。');
+        // 带归因的请求错误拦截器已经记过；这里补记格式错误等，线索在 cause 里
+        if (!readFailureAdvice(error)) logShownInPlace('[七夕] 最终见面生成失败', error);
+        throw error;
     }
 }

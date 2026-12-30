@@ -2,7 +2,7 @@
 // iOS 安装包不带邮局与信号坠落处（docs/ios-package.md）：房间池选不到、请求出口不发请求。
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('../iosPackage', () => ({ IS_IOS_PACKAGE: true, packageHas: () => false }));
+vi.mock('../iosPackage', () => ({ IS_IOS_PACKAGE: true, IS_PACKAGED_APP: true, packageHas: () => false }));
 
 import type { CharacterProfile } from '../../types';
 import { ORDINARY_ACTIVITIES } from './activityChoices';
@@ -43,9 +43,7 @@ it('邮局与诗集的请求出口不发请求，导入的身份原样保留', a
     localStorage.setItem('vr_po_device', 'imported-id');
     await expect(PostOffice.fetchReplies()).rejects.toThrow();
     await expect(PostOffice.uploadLetters([{ pen: '小明', content: '你好' }])).rejects.toThrow();
-    expect(await PostOffice.health()).toBe(false);
     await expect(Signal.current()).rejects.toThrow();
-    await expect(Signal.lock()).rejects.toThrow();
     await expect(Signal.feed()).rejects.toThrow();
     expect(await recoverSignalOwnership()).toBe(false);
     expect(fetcher).not.toHaveBeenCalled();

@@ -41,11 +41,11 @@ describe('Qixi streaming request wiring', () => {
         expect(effectiveRequestCount).toBe(4);
     });
 
-    it('keeps chat completions on the zero automatic retry path', () => {
+    it('对话请求不走普通端点那套重试（断网、超时、504 也重发），只按 utils/llmRetry.ts', () => {
         const safeApiSource = readSource('./safeApi.ts');
 
         expect(safeApiSource).toContain("return url.includes('/chat/completions')");
-        expect(safeApiSource).toMatch(/automaticRetryLimit\s*=\s*isChatCompletionUrl\([^)]*\)\s*\?\s*0/);
+        expect(safeApiSource).toMatch(/isChat = isChatCompletionUrl\(urlStr\);[\s\S]{0,120}automaticRetryLimit = isChat \? 0/);
     });
 
     it('delivers each serial content phase before starting the next request', () => {
@@ -64,6 +64,6 @@ describe('Qixi streaming request wiring', () => {
         expect(componentSource).toMatch(/if \(phase === 'first'\)[\s\S]*?setLoadingReady\(true\)/);
         expect(componentSource).toContain('materialPhaseReady >= requiredMaterialPhase');
         expect(componentSource).toContain('disabled={!currentSceneMaterialReady}');
-        expect(componentSource).toContain('currentSceneMaterialReady ? qixiTransitionLines(currentSceneId, scenePayload) : []');
+        expect(componentSource).toContain('currentSceneMaterialReady ? qixiTransitionLines(scenePayload) : []');
     });
 });

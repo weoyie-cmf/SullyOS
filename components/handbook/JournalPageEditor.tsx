@@ -20,16 +20,19 @@ import {
 } from '@phosphor-icons/react';
 import TokenImg from '../os/TokenImg';
 import { useConfirmDialog } from '../../hooks/useConfirmDialog';
+import { useGeneration } from '../../hooks/useGeneration';
+import GenerationStatus from '../os/GenerationStatus';
 
 interface Props {
     page: HandbookPage;
     char?: CharacterProfile;
-    isRegenerating?: boolean;
+    /** 手账日期，和页 id 一起定位这一页的重写状态 */
+    date: string;
     onClose: () => void;
     onSave: (newContent: string, newPaperStyle?: string) => void;
     onToggleExclude: () => void;
     onDelete: () => void | Promise<void>;
-    onRegenerate?: () => void | Promise<void>;
+    onRegenerate?: (retry?: boolean) => void | Promise<void>;
 }
 
 const PAPER_OPTIONS: { kind: keyof typeof PAPERS; label: string }[] = [
@@ -43,11 +46,15 @@ const PAPER_OPTIONS: { kind: keyof typeof PAPERS; label: string }[] = [
     { kind: 'sky', label: '雾蓝' },
 ];
 
+export const pageRunKey = (date: string, pageId: string) => `handbook:${date}:page:${pageId}`;
+
 const JournalPageEditor: React.FC<Props> = ({
-    page, char, isRegenerating, onClose, onSave,
+    page, char, date, onClose, onSave,
     onToggleExclude, onDelete, onRegenerate,
 }) => {
     const { requestConfirm, confirmDialog } = useConfirmDialog({ portal: true });
+    const regenerateRun = useGeneration(pageRunKey(date, page.id));
+    const isRegenerating = regenerateRun.running;
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(page.content);
     const [draftPaper, setDraftPaper] = useState<string>(page.paperStyle || 'plain');
@@ -61,14 +68,13 @@ const JournalPageEditor: React.FC<Props> = ({
         switch (page.type) {
             case 'user_diary':     return { kicker: 'MY · DIARY',     title: '我 的 一 天' };
             case 'character_life': return { kicker: 'CO · LIFESTREAM', title: char ? `${char.name} · 的 今 天` : '小生活' };
-            case 'user_note':      return { kicker: 'NOTE',           title: '便 笺' };
-            case 'free':           return { kicker: 'FREE',           title: '便 签' };
+            default:               return { kicker: 'NOTE',           title: '便 笺' };
         }
     })();
 
     return (
         <div
-            className="absolute inset-0 z-50 flex items-end justify-center"
+            className="sully-side-inset absolute inset-0 z-50 flex items-end justify-center"
             style={{ background: 'rgba(122,90,114,0.4)', backdropFilter: 'blur(6px)' }}
             onClick={onClose}
         >
@@ -116,12 +122,14 @@ const JournalPageEditor: React.FC<Props> = ({
                     </div>
                     <button
                         onClick={onClose}
-                        className="w-8 h-8 flex items-center justify-center rounded-full active:scale-95 transition shrink-0"
+                        className="relative before:absolute before:-inset-1 before:content-[''] w-8 h-8 flex items-center justify-center rounded-full active:scale-95 transition shrink-0"
                         style={{ background: 'rgba(253,246,231,0.8)', color: PAPER_TONES.ink }}
                     >
                         <X className="w-4 h-4" weight="bold" />
                     </button>
                 </div>
+
+                {onRegenerate && <GenerationStatus layout="inline" className="mx-5 mb-3" generation={regenerateRun} onRetry={() => void onRegenerate(true)} />}
 
                 {/* 内容 */}
                 <div className="px-5 pb-3">
@@ -129,7 +137,7 @@ const JournalPageEditor: React.FC<Props> = ({
                         <>
                             <div className="flex items-center gap-1.5 mb-2 overflow-x-auto no-scrollbar">
                                 <span
-                                    className="text-[10px] tracking-widest shrink-0 mr-1"
+                                    className="text-xs tracking-widest shrink-0 mr-1"
                                     style={{ ...CUTE_STACK, color: PAPER_TONES.inkSoft }}
                                 >
                                     ◆ 纸
@@ -141,7 +149,7 @@ const JournalPageEditor: React.FC<Props> = ({
                                         <button
                                             key={opt.kind}
                                             onClick={() => setDraftPaper(opt.kind)}
-                                            className="shrink-0 flex flex-col items-center active:scale-95 transition"
+                                            className="px-1 py-1 shrink-0 flex flex-col items-center active:scale-95 transition"
                                         >
                                             <div
                                                 className="rounded"
@@ -153,10 +161,10 @@ const JournalPageEditor: React.FC<Props> = ({
                                                 }}
                                             />
                                             <span
-                                                className="text-[8px] mt-0.5"
+                                                className="text-[11px] mt-0.5"
                                                 style={{
                                                     ...CUTE_STACK,
-                                                    color: active ? PAPER_TONES.accentLavender : PAPER_TONES.inkFaint,
+                                                    color: active ? PAPER_TONES.ink : PAPER_TONES.inkSoft,
                                                 }}
                                             >
                                                 {opt.label}
@@ -195,9 +203,9 @@ const JournalPageEditor: React.FC<Props> = ({
                                             className="mb-1"
                                             style={{
                                                 ...MONO_STACK,
-                                                fontSize: 9,
+                                                fontSize: 11,
                                                 letterSpacing: '0.2em',
-                                                color: PAPER_TONES.inkFaint,
+                                                color: PAPER_TONES.inkSoft,
                                             }}
                                         >
                                             {f.time}
@@ -235,7 +243,7 @@ const JournalPageEditor: React.FC<Props> = ({
 
                 {/* 操作行 */}
                 <div
-                    className="sticky bottom-0 px-5 py-3 flex flex-wrap gap-2"
+                    className="sticky short-kb:static bottom-0 px-5 py-3 flex flex-wrap gap-2"
                     style={{
                         background: PAPER_TONES.paper,
                         borderTop: `1.5px solid ${PAPER_TONES.accentRose}`,
@@ -256,7 +264,7 @@ const JournalPageEditor: React.FC<Props> = ({
                                 style={{
                                     ...CUTE_STACK,
                                     background: PAPER_TONES.accentBlush,
-                                    color: '#fff',
+                                    color: PAPER_TONES.ink,
                                     boxShadow: '0 1px 3px rgba(122,90,114,0.18)',
                                 }}
                             >
@@ -269,7 +277,7 @@ const JournalPageEditor: React.FC<Props> = ({
                                 onClick={() => setEditing(true)}
                                 className="flex-1 px-3 py-2 rounded-full text-[12px] active:scale-95 transition flex items-center justify-center gap-1.5"
                                 style={{
-                                    ...CUTE_STACK, color: '#fff',
+                                    ...CUTE_STACK, color: PAPER_TONES.ink,
                                     background: PAPER_TONES.accentBlush,
                                     boxShadow: '0 1px 3px rgba(122,90,114,0.18)',
                                 }}
@@ -307,7 +315,7 @@ const JournalPageEditor: React.FC<Props> = ({
                             </button>
                             <button
                                 onClick={onDelete}
-                                className="px-3 py-2 rounded-full text-[12px] active:scale-95 transition flex items-center gap-1.5"
+                                className="relative before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] px-3 py-2 rounded-full text-[12px] active:scale-95 transition flex items-center gap-1.5"
                                 style={{
                                     ...CUTE_STACK, color: '#c4708a',
                                     background: '#fff', border: `1.5px solid #f5d0d8`,

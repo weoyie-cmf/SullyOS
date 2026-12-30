@@ -117,7 +117,7 @@ import { tryAcquireMaintenanceLock, releaseMaintenanceLock, currentMaintenanceHo
 import { withSharedAssetLock } from './sharedAssetLock';
 import { startStepTrace } from './taskTrace';
 import { DEFAULT_SPACE_ID } from './userSpaces';
-import { IS_IOS_PACKAGE } from './iosPackage';
+import { IS_PACKAGED_APP } from './iosPackage';
 import type { AppearancePreset, ChatTheme, CharacterProfile, CustomCreatorPart, Emoji, GalleryImage, Message, SongSheet } from '../types';
 
 /** 本工具会写的表。守卫测试断言它 ⊆ blobGc 的 REF_SOURCE_STORES（转出的 Blob 必须在 GC 视野内）。 */
@@ -131,7 +131,7 @@ const CARD_IMAGE_KEYS = ['charAvatar', 'photoDataUrl'] as const;
 const PLAIN_ASSET_IDS = new Set(['wallpaper', 'lock_wallpaper', 'wallpaper_user_backup', 'spark_user_bg']);
 
 export function optimizeReadMessage(error: unknown): string {
-    if (isOptimizeReadError(error)) return '暂时读不到部分本地数据，请保留应用数据，重新打开后再试';
+    if (isOptimizeReadError(error)) return '暂时无法读取部分本地数据，请保留应用数据，重新打开后重试';
     return error instanceof Error ? error.message : String(error);
 }
 
@@ -177,6 +177,8 @@ export interface OptimizeResult {
     /** Rounded weights only; no edges are removed and no disk saving is inferred. */
     linksCompacted: number;
     linkError: string | null;
+    /** 写回了图片令牌的角色数。内存里的角色还捏着原图，大于 0 时界面要刷新一次，免得下次保存把原图写回去 */
+    charactersUpdated: number;
     /** 这一轮真的删掉的孤儿图片张数（按删前删后的库存对比数出来的，不是 SDK 报的尝试数） */
     orphansDeleted: number;
     /** 回收腾出的字节数。删掉的编号若和还在用的图共用同一份文件，这里是 0 */
@@ -189,7 +191,7 @@ export interface OptimizeResult {
 
 type OrphanGcOutcome = Pick<OptimizeResult, 'orphansDeleted' | 'orphanBytesFreed' | 'orphansUndecided' | 'orphanGcSkipped'>;
 
-const ORPHAN_GC_LABEL = '清理没人用的图片';
+const ORPHAN_GC_LABEL = '清理未使用的图片';
 
 /** 孤儿图片清理的结局，统计上报用。取值全是写死的；张数、字节数和没执行的原因原文都不上报。 */
 export function orphanGcOutcomeLabel(r: OrphanGcOutcome): '清理了' | '没有可清理的' | '没执行' {
@@ -233,7 +235,7 @@ async function blobPoolSnapshot(): Promise<{ ids: string[]; bytes: number }> {
 async function collectOrphanImages(onChecking: (count: number) => void): Promise<OrphanGcOutcome> {
     const outcome: OrphanGcOutcome = { orphansDeleted: 0, orphanBytesFreed: 0, orphansUndecided: 0, orphanGcSkipped: null };
     if (mergeRewriteStarted) {
-        outcome.orphanGcSkipped = IS_IOS_PACKAGE ? '刚合并过重复图片，重新打开 App 后再点一次才会清理' : '刚合并过重复图片，等页面刷新后再点一次才会清理';
+        outcome.orphanGcSkipped = IS_PACKAGED_APP ? '刚合并过重复图片，需重新打开 App 后再次点击才会清理' : '刚合并过重复图片，需在页面刷新后再次点击才会清理';
         return outcome;
     }
     try {
@@ -241,7 +243,7 @@ async function collectOrphanImages(onChecking: (count: number) => void): Promise
         if (before.ids.length === 0) return outcome;
         const gc = await runBlobGcWithLockHeld(onChecking);
         if (gc.aborted) {
-            outcome.orphanGcSkipped = '检查图片还有没有地方在用时出了错，为安全起见一张都没删';
+            outcome.orphanGcSkipped = '检查图片使用情况时发生错误，为安全起见未删除任何图片';
             return outcome;
         }
         const after = await blobPoolSnapshot();
@@ -254,6 +256,43 @@ async function collectOrphanImages(onChecking: (count: number) => void): Promise
         outcome.orphanGcSkipped = optimizeReadMessage(e);
     }
     return outcome;
+}
+
+type LeafChange = { path: string[]; before: unknown; after: unknown; deleted: boolean };
+
+/** 逐层比出 after 相对 before 改了哪些叶子（新增、改值、删键）。只比自有可枚举键，数组按下标。 */
+export function collectLeafChanges(before: unknown, after: unknown, path: string[] = [], out: LeafChange[] = []): LeafChange[] {
+    if (Object.is(before, after)) return out;
+    const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+    if (isObj(before) && isObj(after) && Array.isArray(before) === Array.isArray(after)) {
+        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+            if (!(key in after)) out.push({ path: [...path, key], before: before[key], after: undefined, deleted: true });
+            else collectLeafChanges(before[key], after[key], [...path, key], out);
+        }
+        return out;
+    }
+    out.push({ path, before, after, deleted: false });
+    return out;
+}
+
+/** 把改动落到 target 上，只落「target 那处还等于改之前」的；返回实际落下的那几处。 */
+export function applyLeafChanges(target: unknown, changes: LeafChange[]): LeafChange[] {
+    const applied: LeafChange[] = [];
+    for (const change of changes) {
+        if (!change.path.length) continue;
+        let parent: any = target;
+        for (const key of change.path.slice(0, -1)) {
+            parent = parent?.[key];
+            if (typeof parent !== 'object' || parent === null) break;
+        }
+        if (typeof parent !== 'object' || parent === null) continue;
+        const key = change.path[change.path.length - 1];
+        if (!Object.is(parent[key], change.before)) continue;
+        if (change.deleted) delete parent[key];
+        else parent[key] = change.after;
+        applied.push(change);
+    }
+    return applied;
 }
 
 export async function optimizeResourceStorage(
@@ -277,6 +316,7 @@ export async function optimizeResourceStorage(
             mergedDuplicates: 0, reclaimableBytes: 0, skippedGroups: 0, scanUnavailable: false,
             vectorsCompacted: 0, vectorError: null,
             linksCompacted: 0, linkError: null,
+            charactersUpdated: 0,
         };
         const unreadable = () => { result.unreadableRows++; };
         async function* iterateStoreRows<T>(storeName: string): AsyncGenerator<T> {
@@ -297,7 +337,10 @@ export async function optimizeResourceStorage(
         const rowStart = () => ({
             converted: result.converted, bytesBefore: result.bytesBefore,
             uniqueBlobs: result.uniqueBlobs, bytesAfter: result.bytesAfter,
-            newTokens: [] as string[],
+            /** 这一行新计过的令牌 → 计进 bytesAfter 的字节数 */
+            newTokens: new Map<string, number>(),
+            /** 这一行计过的每次转换（原图 → 令牌），按处退账时用 */
+            conversions: [] as { before: string; token: string }[],
         });
         let rowTally = rowStart();
 
@@ -317,9 +360,10 @@ export async function optimizeResourceStorage(
                 const { token, reused } = await put(blob);
                 result.converted++;
                 result.bytesBefore += value.length;
+                rowTally.conversions.push({ before: value, token });
                 if (!reused && !countedTokens.has(token)) {
                     countedTokens.add(token);
-                    rowTally.newTokens.push(token);
+                    rowTally.newTokens.set(token, blob.size);
                     result.uniqueBlobs++;
                     result.bytesAfter += blob.size;
                 }
@@ -376,12 +420,13 @@ export async function optimizeResourceStorage(
             if (typeof after !== 'string' || !isBlobRef(after)) return;
             result.converted++;
             result.bytesBefore += before.length;
+            rowTally.conversions.push({ before, token: after });
             if (!countedTokens.has(after)) {
                 countedTokens.add(after);
-                rowTally.newTokens.push(after);
                 result.uniqueBlobs++;
-                const blob = await getBlobForRef(after);
-                if (blob) result.bytesAfter += blob.size;
+                const size = (await getBlobForRef(after))?.size ?? 0;
+                rowTally.newTokens.set(after, size);
+                result.bytesAfter += size;
             }
         };
 
@@ -408,10 +453,34 @@ export async function optimizeResourceStorage(
                 result.bytesBefore = rowTally.bytesBefore;
                 result.uniqueBlobs = rowTally.uniqueBlobs;
                 result.bytesAfter = rowTally.bytesAfter;
-                for (const token of rowTally.newTokens) countedTokens.delete(token);
+                for (const token of rowTally.newTokens.keys()) countedTokens.delete(token);
                 // 一行里可能好几个字段一起没写进去，各记一笔。一个字段都没转、只改了别的
                 // 东西的行（比如只归一化了引用快照）也得留下一笔，别让失败静默过去。
                 recordFailure(e, Math.max(rolledBack, 1));
+            }
+        };
+
+        /**
+         * 只落了一部分的行（期间别处换掉了其中几个字段，或整行没了）：跟 writeRow 同一个口径退账，只是按处退。
+         * 没落库的转换不算转换、不算省下；这一行新建的令牌一处都没落库的，也不算新建（Blob 留给孤儿清理）。
+         * 一次转换可能落到好几个字段上（桌面形象顶层和衣柜共用一个令牌），所以按「每落一处抵掉一次转换」配对。
+         */
+        const refundUnlanded = (landed: LeafChange[]) => {
+            const pending = [...rowTally.conversions];
+            for (const change of landed) {
+                const i = pending.findIndex(c => c.before === change.before && c.token === change.after);
+                if (i >= 0) pending.splice(i, 1);
+            }
+            for (const { before } of pending) {
+                result.converted--;
+                result.bytesBefore -= before.length;
+            }
+            const kept = new Set(landed.map(change => change.after));
+            for (const [token, size] of rowTally.newTokens) {
+                if (kept.has(token)) continue;
+                countedTokens.delete(token);
+                result.uniqueBlobs--;
+                result.bytesAfter -= size;
             }
         };
 
@@ -507,21 +576,12 @@ export async function optimizeResourceStorage(
         for await (const c of iterateStoreRows<CharacterProfile>('characters')) {
             tick('角色头像与小屋');
             let changed = false;
-            // ⚠️ 这一段必须跑在下面转立绘之前：它靠「立绘的字面值」反查情绪键，
-            // 立绘一旦换成令牌就再也对不上了。
-            //
-            // savedDateState.currentSprite 是历史残留——见面存档现在只记情绪键
-            // （DateSession 的 currentSpriteKey），types.ts 也把它标了 @deprecated。
-            // 它躺的是整张立绘的 base64 副本，一条就能占近 1 MB。
-            // 这里不转成令牌而是直接扔掉：转了也只是把「拿值反查键」这条脆链路
-            // 从 base64 换成令牌，两边同进同退才成立；反查出键补上再删字段，
-            // 空间归零，恢复存档时照样定位得到当时那个表情。
+            // 下面直接在 c 上改；写回时拿它跟这份比出改了哪些字段，只把这些字段落到库里最新那份上
+            const original = structuredClone(c);
+            // savedDateState.currentSprite 是旧版见面快照里整张立绘的 base64 副本，一条就能占近 1 MB。
+            // 见面不从这份快照恢复，没有读取方，所以不转令牌，直接删掉。
             const saved = (c as any).savedDateState;
             if (saved && typeof saved.currentSprite === 'string' && saved.currentSprite) {
-                if (!saved.currentSpriteKey) {
-                    const inferred = inferSavedSpriteKey(c, saved);
-                    if (inferred) saved.currentSpriteKey = inferred;
-                }
                 delete saved.currentSprite;
                 changed = true;
             }
@@ -624,7 +684,19 @@ export async function optimizeResourceStorage(
                     if (await migrateSpriteMap(skin?.sprites)) changed = true;
                 }
             }
-            if (changed) { await writeRow(() => DB.saveCharacter(c)); await yieldMain(); }
+            if (changed) {
+                // c 是这一行开头读的，中间等了好几轮图片转换：期间落库的记忆、情绪、云端任务、用户改的设置
+                // 都只在库里最新那份上。所以不整份写回，只把「库里还是原图」的字段换成令牌；
+                // 期间被换掉的图不动（这次转出的令牌没人引用，留给孤儿清理）。
+                const changes = collectLeafChanges(original, c);
+                await writeRow(async () => {
+                    let landed: LeafChange[] = [];
+                    const saved = await DB.patchCharacter(c.id, fresh => (landed = applyLeafChanges(fresh, changes)).length > 0 ? fresh : null);
+                    if (saved) result.charactersUpdated++;
+                    refundUnlanded(landed);
+                });
+                await yieldMain();
+            }
         }
 
         // ── 3) songs 封面 ─────────────────────────────────────────
@@ -937,30 +1009,6 @@ export async function optimizeResourceStorage(
         trace.clear();
         releaseMaintenanceLock();
     }
-}
-
-/**
- * 见面存档里那张立绘对应哪个情绪键——趁立绘还是原值的时候反查出来。
- *
- * 取值顺序照搬 DateSession 的 getSpritesForSkin：先看存档自己记的换装套装，
- * 再看角色当前套装，最后才是角色默认那套。顺序错了会反查到另一套里同名的键上。
- */
-function inferSavedSpriteKey(char: any, saved: any): string {
-    const src = saved?.currentSprite;
-    if (typeof src !== 'string' || !src) return '';
-    const skins: any[] = Array.isArray(char?.dateSkinSets) ? char.dateSkinSets : [];
-    const candidates: Array<Record<string, string> | undefined> = [];
-    const bySavedSkin = saved.activeSkinSetId ? skins.find(sk => sk?.id === saved.activeSkinSetId) : undefined;
-    if (bySavedSkin?.sprites) candidates.push(bySavedSkin.sprites);
-    const byCharSkin = char?.activeSkinSetId ? skins.find(sk => sk?.id === char.activeSkinSetId) : undefined;
-    if (byCharSkin?.sprites) candidates.push(byCharSkin.sprites);
-    candidates.push(char?.sprites);
-    for (const sprites of candidates) {
-        if (!sprites) continue;
-        const hit = Object.entries(sprites).find(([, value]) => value === src);
-        if (hit) return hit[0];
-    }
-    return '';
 }
 
 /** 外观预设里参与令牌迁移的图片字段快照（顺序稳定，before/after 逐位对比用）。

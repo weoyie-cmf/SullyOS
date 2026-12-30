@@ -9,6 +9,8 @@
 | `pr-labeler.yml` | `pull_request`（打开、更新、重开） | 按改动路径贴模块与平台标签，按有效改动行数贴五档规模标签 |
 | `on-close-cleanup.yml` | `issues` / `pull_request`（关闭） | 摘除 `needs triage`、`needs info`、`needs design` 流程标签 |
 | `pr-lockfile-guard.yml` | `pull_request`（动到 `pnpm-lock.yaml`） | 拦截指向仓库外部目录的本地 `link:` 依赖 |
+| `typecheck.yml` | `pull_request`（动到 TS 源码、`tsconfig*.json`、`package.json` 或锁文件） | 对产品代码跑 `pnpm typecheck`，有类型错误即失败 |
+| `test-backup.yml` | `pull_request`（不按路径过滤） | 跑备份、恢复与用户空间相关测试（`pnpm test:backup`） |
 | `test-amsg-relay.yml` | `push` / `pull_request`（动到 `infra/amsg-relay/**`） | 在 Python 3.12 + aiohttp 3.9.1 下跑主动消息中转单测 |
 | `deploy-cloudflare-worker.yml` | `master` 推送 / 手动触发 | 构建正式版静态站并部署到 Cloudflare Workers（`sully-os-site`） |
 | `deploy-pages.yml` | 默认分支推送 / 手动触发 | 构建相对路径版静态站并部署到 GitHub Pages |
@@ -26,6 +28,27 @@ GitHub 在公开仓库默认拦截未配置放行策略的 `pull_request_target`
 - **外部 fork PR**：GitHub 强制下发只读令牌，工作流通过 `github.event.pull_request.head.repo.full_name == github.repository` 自动跳过写标签步骤，保持状态绿灯而不触发 `403`。
 
 `pr-labeler.yml` 通过稀疏检出（只拉取 `.github/` 与 `scripts/`）在同一个 Job 内串行执行模块贴标与规模贴标，避免拉取大型静态资源，也防止两个并发任务同时写标签互相覆盖。
+
+## 类型检查（`typecheck.yml`）
+
+构建只经 Vite 转译、不做类型检查，类型错误不会让构建失败，所以在 PR 上单独跑一道闸。本地运行 `pnpm typecheck`，它按 [`tsconfig.typecheck.json`](../tsconfig.typecheck.json) 检查：
+
+- **查的范围**：应用、Worker、服务端中间件、构建脚本等产品代码，要求 0 错误。`experiments/chibi` 是衣橱页与 3D 小屋在用的正式代码，也在范围内。
+- **不查的范围**：`*.test.ts(x)` 与 `test/` 夹具（大量引用 room3d 的无类型 JS，逐个补类型成本高），以及 `art/`、`prototypes/`、`output/`、`references/`、`dist/` 这些素材脚本、原型与产物。被产品代码导入的文件不受排除影响，照样检查。
+- **无类型 JS**：产品代码导入的 `.js` / `.mjs` 模块在旁边放同名 `.d.ts` / `.d.mts` 写明导出，第三方包深路径导入在 `apps/room3d/animalIslandDeepImports.d.ts` 里指回包入口的类型。
+- **外部 fork**：只读检出、不写仓库，fork 来的 PR 同样会跑。
+
+全量 `tsc -p .`（含测试）目前仍有数百条测试侧错误，不作为闸。
+
+## 备份与恢复测试（`test-backup.yml`）
+
+备份漏带数据不会报错，要等换设备恢复时才看得出来，所以 PR 上都跑一遍相关测试。本地运行 `pnpm test:backup`，与工作流是同一条命令。
+
+- **跑哪些**：文件名含 `backup`、`userSpace` 或 `independentUser`（不分大小写）的测试，规则写在 `package.json` 的 `test:backup` 里。新加的备份测试按这个命名就会自动进来。其中 `utils/backupMediaComplete.test.ts` 遍历库里实际的每一张表，核对「文字备份 + 媒体备份」恢复后的图片与原记录相同。
+- **不按路径过滤**：漏带多半由 `types.ts` 或某个 App 的改动引起，按路径挑会正好跳过它们；被路径跳过的检查如果设成合并必过项，PR 会一直停在等待状态。
+- **哪些情况不会跑**：PR 与目标分支有冲突时 GitHub 不触发 `pull_request` 工作流，解决冲突后的提交才会跑；首次贡献者从 fork 提的 PR 可能要等维护者在 Actions 里批准。看到没有这项检查时，先确认是不是这两种情况。
+- **不拦合并**：目前没有设成必过项，失败时在 PR 上显示红叉。
+- **外部 fork**：只读检出、不用任何密钥，fork 来的 PR 同样能跑。同一个 PR 有新提交时，还在跑的旧一轮自动取消。
 
 ## 模块与平台标签（`.github/labeler.yml`）
 

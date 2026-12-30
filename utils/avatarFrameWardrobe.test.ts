@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { settleTurns } from './testSettle';
 import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {describe, it, expect, vi} from 'vitest';
@@ -29,7 +30,7 @@ import type {CharacterProfile} from '../types';
 
 async function waitForUi(ready: () => boolean) {
     for (let attempt = 0; attempt < 50 && !ready(); attempt++) {
-        await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+        await act(async () => { await settleTurns(20); });
     }
     expect(ready()).toBe(true);
 }
@@ -61,8 +62,7 @@ it('聊天装扮的「我」允许单独显示禁止二改白框下的角色头�
     const root=createRoot(host);
     try {
         await act(async()=>root.render(React.createElement(OSPreviewProvider,{value:os},React.createElement(ChatAppearanceWardrobe,{
-            character:char,theme:os.theme,themes:[PRESET_THEMES.default],updateCharacter:vi.fn(),updateTheme:vi.fn(),
-            onSaveBubble:vi.fn(),onBgUpload:vi.fn(),onOpenWorkshop:vi.fn(),onClose:vi.fn(),
+            character:char,theme:os.theme,themes:[PRESET_THEMES.default],onClose:vi.fn(),
         }))));
         await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="我 · 当前搭配"]')!.click());
         await waitForUi(()=>!!document.querySelector('[aria-label="调整个人头像"]'));
@@ -145,7 +145,6 @@ describe('dual avatar frame wardrobe & outfit workflow', () => {
                 origin: {kind: 'self'},
                 theme: {} as any,
                 sources,
-                onOpenWorkshop: () => {},
                 onClose: () => {},
                 onSaved: () => {},
                 onApply,
@@ -193,8 +192,8 @@ describe('dual avatar frame wardrobe & outfit workflow', () => {
             await act(async () => (document.querySelector('[aria-label="预览 伤到我了"]') as HTMLButtonElement).click());
             await waitForUi(() => Array.from(document.querySelectorAll('dialog button')).some(b => b.textContent === '立即应用' && !(b as HTMLButtonElement).disabled));
             await act(async () => (Array.from(document.querySelectorAll('dialog button')).find(b => b.textContent === '立即应用') as HTMLButtonElement).click());
-            await waitForUi(() => !!document.querySelector('[aria-label="头像框给谁用"]'));
-            await act(async () => changeSelect(document.querySelector('[aria-label="头像框给谁用"]') as HTMLSelectElement, 'ai'));
+            await waitForUi(() => !!document.querySelector('[aria-label="头像框应用对象"]'));
+            await act(async () => changeSelect(document.querySelector('[aria-label="头像框应用对象"]') as HTMLSelectElement, 'ai'));
             await act(async () => (Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === '立即应用') as HTMLButtonElement).click());
             await waitForUi(() => currentChar.chromeCustomCss.includes('hurt.png'));
 
@@ -210,8 +209,8 @@ describe('dual avatar frame wardrobe & outfit workflow', () => {
             await act(async () => (document.querySelector('[aria-label="预览 我的头像框"]') as HTMLButtonElement).click());
             await waitForUi(() => Array.from(document.querySelectorAll('dialog button')).some(b => b.textContent === '立即应用' && !(b as HTMLButtonElement).disabled));
             await act(async () => (Array.from(document.querySelectorAll('dialog button')).find(b => b.textContent === '立即应用') as HTMLButtonElement).click());
-            await waitForUi(() => !!document.querySelector('[aria-label="头像框给谁用"]'));
-            await act(async () => changeSelect(document.querySelector('[aria-label="头像框给谁用"]') as HTMLSelectElement, 'user'));
+            await waitForUi(() => !!document.querySelector('[aria-label="头像框应用对象"]'));
+            await act(async () => changeSelect(document.querySelector('[aria-label="头像框应用对象"]') as HTMLSelectElement, 'user'));
             await act(async () => (Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === '立即应用') as HTMLButtonElement).click());
             await waitForUi(() => currentChar.chromeCustomCss.includes('mine.png'));
 

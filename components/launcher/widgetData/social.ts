@@ -8,7 +8,7 @@ import { useOS } from '../../../context/OSContext';
 import { DB } from '../../../utils/db';
 import { AnticipationDB } from '../../../utils/memoryPalace/db';
 import type { Anticipation } from '../../../utils/memoryPalace/types';
-import { chatPreviewText } from '../../../utils/chatMessageVisibility';
+import { chatPreviewText } from '../../../utils/chatPreviewText';
 import { launchNavigationShortcut } from '../../../utils/navigationShortcutLaunch';
 import type { NavigationShortcut } from '../../../utils/navigationShortcuts';
 import { readFirstPrivateMessageAt, readLatestMessageBySource } from '../../../utils/launcherWidgetReads/social';
@@ -67,7 +67,7 @@ export function useActiveAnticipations(charId: string | undefined, staticPreview
         : list && sortAnticipations(list).map(item => item.content).filter(Boolean), [staticPreview, list]);
 }
 
-export interface WidgetChatDays { firstAt: number | null; count: number }
+interface WidgetChatDays { firstAt: number | null; count: number }
 /** 第一条私聊消息的时间和消息条数（条数走索引计数，含这个角色在群里的发言）。新消息的信号是 lastMsgTimestamp。 */
 export function useChatDays(charId: string | undefined, staticPreview: boolean): WidgetChatDays | undefined {
     const { lastMsgTimestamp } = useOS();

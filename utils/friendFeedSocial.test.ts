@@ -159,7 +159,7 @@ it('reports failure once, closes the attempt and never silently retries or falls
     const id = await ownPost();
     await commentOnFriendPost(id, user.name, '留一杯', 'user-1', () => 0);
     vi.mocked(safeFetchJson).mockRejectedValue(new Error('offline'));
-    await expect(runImmediateFriendReplies(id, user, {...api,stream:true})).rejects.toThrow('没有自动重试或转交主 API');
+    await expect(runImmediateFriendReplies(id, user, {...api,stream:true})).rejects.toThrow('offline');
     expect((await readFriendFeed()).posts[0].comments).toHaveLength(1);
     expect((await readFriendFeed()).replyJobs!.every(j => j.done && !j.lease)).toBe(true);
     expect(safeFetchJson).toHaveBeenCalledTimes(1);
@@ -168,10 +168,30 @@ it('reports failure once, closes the attempt and never silently retries or falls
     expect(body).toMatchObject({model:'bibi',stream:false,max_tokens:8000});
     expect(JSON.stringify(body.messages)).toContain(`整份 JSON 的请求上限为 ${body.max_tokens} tokens`);
     vi.mocked(safeFetchJson).mockResolvedValue({choices: [{message: {content: '{"friendFeedAction":null}'}}]});
-    await expect(runImmediateFriendReplies(id, user, api)).rejects.toThrow('没有可参与接话');
+    await expect(runImmediateFriendReplies(id, user, api)).rejects.toThrow('暂无可参与接话');
     expect(safeFetchJson).toHaveBeenCalledTimes(1);
     expect((await readFriendFeed()).replyJobs!.every(j => j.done)).toBe(true);
     expect((await readFriendFeed()).posts[0].comments).toHaveLength(1);
+    // 用户点重试：重新打开这一次，不再写一遍评论；接完之后不会被重复打开
+    await runImmediateFriendReplies(id, user, api, undefined, undefined, {retry: true});
+    expect(safeFetchJson).toHaveBeenCalledTimes(2);
+    expect((await readFriendFeed()).posts[0].comments).toHaveLength(1);
+    await expect(runImmediateFriendReplies(id, user, api, undefined, undefined, {retry: true})).rejects.toThrow('暂无可参与接话');
+});
+it('stopping aborts the request, publishes nothing and releases the round', async () => {
+    const id = await ownPost();
+    await commentOnFriendPost(id, user.name, '留一杯', 'user-stop', () => 0);
+    const controller = new AbortController();
+    vi.mocked(safeFetchJson).mockImplementationOnce(async (_url, options) => {
+        expect(options.signal).toBe(controller.signal);
+        controller.abort();
+        return {choices: [{message: {content: '{"friendFeedAction":null}'}}]};
+    });
+    const gen = {signal: controller.signal, commit: () => {controller.signal.throwIfAborted(); return true;}};
+    await expect(runImmediateFriendReplies(id, user, api, undefined, 'user-stop', {gen})).rejects.toThrow();
+    const feed = await readFriendFeed();
+    expect(feed.posts.find(p => p.id === id)!.comments).toHaveLength(1);
+    expect(feed.replyJobs!.every(j => j.done && !j.lease)).toBe(true);
 });
 it('only processes the newly submitted comment and delivers NPC feedback to the author’s private history',async()=>{
     const postId=await ownPost();
@@ -193,7 +213,7 @@ it('only processes the newly submitted comment and delivers NPC feedback to the 
     expect(notes.some(m=>m.content.includes('你评论：我也想尝尝'))).toBe(false);
 });
 it('immediate replies use per-character history, worldbooks and dialogue credentials; two app instances do not duplicate calls', async () => {
-    await saveFriendFeedSettings({...defaultFriendFeedSettings(),replyMode:'immediate'});
+    await saveFriendFeedSettings(defaultFriendFeedSettings());
     await DB.saveCharacter({...a, dialogueApi: {...api, model: 'dialogue-a'}, emotionConfig: {enabled: false} as any,
         mountedWorldbooks: [{id: 'npc', title: '面包师', content: 'NPC阿禾是面包师', constant: false, key: ['咖啡'], position: 4}]});
     await DB.saveMessage({charId: a.id, role: 'user', type: 'text', content: '白的独有历史', timestamp: Date.now()});
@@ -214,7 +234,7 @@ it('immediate replies use per-character history, worldbooks and dialogue credent
     expect(JSON.stringify(white)).toContain('白的独有历史');
     expect(JSON.stringify(white)).not.toContain('绿的独有历史');
     expect(JSON.stringify(white).split('NPC阿禾是面包师')).toHaveLength(2);
-    await saveFriendFeedSettings({...defaultFriendFeedSettings(),replyMode:'immediate',characterWeights:{a:0,b:10}});
+    await saveFriendFeedSettings({...defaultFriendFeedSettings(),characterWeights:{a:0,b:10}});
     await commentOnFriendPost(id,user.name,'绿也来吗？','user-2',()=>0);
     await runImmediateFriendReplies(id,user,api);
     expect(calls).toHaveLength(2);

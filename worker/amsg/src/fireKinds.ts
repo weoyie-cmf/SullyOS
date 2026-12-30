@@ -16,7 +16,7 @@
 
 import { readTaskKind } from '../../../utils/amsgTaskKinds';
 import { PLATE_CONSOLIDATE_KIND } from '../../../utils/amsgPlateJob';
-import { CLOUD_GEN_KIND } from '../../../utils/amsgCloudGenJob';
+import { CLOUD_GEN_KIND, type CloudGenMessage } from '../../../utils/amsgCloudGenJob';
 import { plateConsolidateHandler } from './plateFire';
 import { cloudGenHandler } from './cloudGenFire';
 import { reproductionHandler } from './reproduction';
@@ -45,7 +45,7 @@ export interface KindFireCtx {
     uuid?: string | null;
     metadata?: Record<string, unknown>;
   };
-  readState: (namespace: string) => Promise<Array<{ key: string; value: string }>>;
+  readState: (namespace: string, options?: { key?: string; keys?: string[] }) => Promise<Array<{ key: string; value: string }>>;
   writeState?: KindWriteState;
   storeAttachment?: KindStoreAttachment;
   now: Date;
@@ -61,21 +61,20 @@ export interface KindSessionCtx {
   llmResponse?: unknown;
   scratch?: Record<string, unknown>;
   writeState?: KindWriteState;
-  /** 存一份附件，结果里只带引用（大于推送上限的产物走这里）。老部署上不存在。 */
-  storeAttachment?: KindStoreAttachment;
+  /** 存一份附件，结果里只带引用（大于推送上限的产物走这里）。 */
+  storeAttachment: KindStoreAttachment;
   /**
    * 往客户端送一条**不是聊天内容**的结果（amsg-server 2.6.0-next.21+）。
    * 一条结果落进服务端收件箱（到达的保证）+ 视通知策略发一条 Web Push（及时性）。
-   * 老部署上这个方法不存在——handler 自己判，别假设它在。
    */
-  emitResult?: (payload: Record<string, unknown>) => Promise<{ messageId: string; pushed: boolean }>;
+  emitResult: (payload: Record<string, unknown>) => Promise<{ messageId: string; pushed: boolean }>;
 }
 
 /** 到点这一步的结论：要么安静跳过，要么给出这次要问 LLM 的话。 */
 export type KindFirePlan =
   | { skip: true; reason: string }
   | {
-      messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+      messages: CloudGenMessage[];
       /** 跨到 onLLMOutput 的上下文，库把它原样挂在 scratch 上带过去 */
       state: unknown;
       /** 这一次 fire 单独放宽超时（要同步调 claimLeaseMs 的那个值，库自己管） */

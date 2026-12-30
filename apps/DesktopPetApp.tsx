@@ -1,10 +1,13 @@
 import {usePetLooks} from '../utils/desktopPet/usePetLooks';
 import {hasActivePets,isPetReleased} from '../utils/desktopPet/petRecord';
+import {SNACK_ENERGY} from '../utils/desktopPet/energy';
+import {atComputer,createPokeCounter,EAT_MS,JUMP_MS,petTask,sleeping} from '../utils/desktopPet/interaction';
 import {BUILTIN_SULLY_ID} from '../utils/sullyIdentity';
 import {isSelfPet,withSelfPet} from '../utils/desktopPet/self';
 import {rememberLetter} from '../utils/desktopPet/travelLetter';
 import {PetRaising, TideSnackSvg} from '../components/desktopPet/PetRaising';
 import {PetCompanionPicker} from '../components/desktopPet/PetCompanionPicker';
+import {PetThemeControl} from '../components/desktopPet/PetThemeControl';
 import {PetTripNotice} from '../components/desktopPet/PetTripNotice';
 import {PaperSkiff} from '../components/desktopPet/PetSailing';
 import {cardKey,type Card} from '../utils/desktopPet/raising';
@@ -39,7 +42,6 @@ import {
     touchRecentPet,
     type Motion,
     type PetState,
-    type PetTheme,
 } from '../utils/desktopPet/state';
 import {petEvent} from '../utils/desktopPet/actions';
 import PetFigure from '../components/desktopPet/PetFigure';
@@ -149,12 +151,6 @@ function PetSizeControl({px, save}: {px:number; save:(value:number)=>void}) {
 }
 
 
-const THEMES: ReadonlyArray<{id: PetTheme; label: string}> = [
-    {id: 'sakura', label: '樱花牛奶'},
-    {id: 'mint', label: '薄荷苏打'},
-    {id: 'peach', label: '奶油蜜桃'},
-];
-
 export default function DesktopPetApp() {
     const os = useOS();
     const {state, error} = usePets();
@@ -175,14 +171,30 @@ export default function DesktopPetApp() {
     const [welcome,setWelcome]=useState('');
     const [visiting,setVisiting]=useState('');
     const [allNotes,setAllNotes]=useState(false);
+    // A second tap can precede both the transaction and the next reader snapshot.
+    const selection=useRef<{id:string;saved:boolean}>();
+    React.useLayoutEffect(()=>{
+        if(selection.current?.saved)selection.current=undefined;
+    },[state]);
+    const serving=useRef(0);
     function choose(id:string){
         setWelcome('');
         setAllNotes(false);
         setVisiting('');
-        if(id!==state?.primaryId)clearStageMotion();
-        if(id!==state?.primaryId)void changePets(s=>{
-            if(s.active.includes(id))s.primaryId=id;
-        }).catch(()=>os.addToast('未能切换主宠，请重试','error'));
+        if(id===(selection.current?.id ?? state?.primaryId))return;
+        serving.current++;
+        stagePokes.reset();
+        clearStageMotion();
+        const choice={id,saved:false};
+        selection.current=choice;
+        void changePets(s=>{
+            if(selection.current===choice && s.active.includes(id))s.primaryId=id;
+        }).then(()=>{choice.saved=true;}).catch(error=>{
+            console.warn('[DesktopPet] Failed to save the selected companion',error);
+            if(selection.current!==choice)return;
+            selection.current=undefined;
+            os.addToast('未能切换主宠，请重试','error');
+        });
     }
     function navigate(next:Page){
         setStageMenu('');
@@ -204,6 +216,7 @@ export default function DesktopPetApp() {
     const active = (state?.active || [])
         .map(id => characters.find(c => c.id === id))
         .filter((c): c is CharacterProfile => Boolean(c));
+    const primary=primaryPet(active.map(c=>c.id),state?.primaryId);
     const latestRoster=useRef(active);
     latestRoster.current=active;
     const changedRoster='阵容已变化，请重新选择伙伴';
@@ -251,13 +264,24 @@ export default function DesktopPetApp() {
         snack: null,
     });
 
+    const [stagePokes]=useState(createPokeCounter);
     function clearStageMotion(){
         setStageMotion(prev=>prev.id?{...prev,id:'',motion:'idle',snack:null}:prev);
     }
-    React.useLayoutEffect(clearStageMotion,[page,studio]);
+    const careId=page==='care'?primary:undefined;
+    React.useLayoutEffect(()=>{
+        stagePokes.reset();
+        clearStageMotion();
+        return ()=>{serving.current++;};
+    },[page,studio,stagePokes,careId]);
     useEffect(()=>{
-        if(stageMotion.motion!=='eat')return;
-        const timer=window.setTimeout(clearStageMotion,3000);
+        const motion=stageMotion.motion;
+        if(motion==='idle')return;
+        const duration=motion==='eat'?EAT_MS:motion==='jump'?JUMP_MS:motion==='touch'?900:motion==='sleepy'?4000:3000;
+        const timer=window.setTimeout(()=>{
+            if(motion==='eat')triggerStageMotion(stageMotion.id,'jump');
+            else clearStageMotion();
+        },duration);
         return ()=>window.clearTimeout(timer);
     },[stageMotion]);
 
@@ -318,7 +342,6 @@ export default function DesktopPetApp() {
     const theme = resolvePetTheme(state);
     const scalePx = resolvePetScalePx(state);
 
-    const primary=primaryPet(active.map(c=>c.id),state.primaryId);
     const cared=active.find(c=>c.id===primary);
     const pet=cared&&state.pets[cared.id];
     const resting=browsing?characters.filter(c=>state.pets[c.id]&&!state.active.includes(c.id)):[];
@@ -393,7 +416,7 @@ export default function DesktopPetApp() {
                 if(entry.lines[0].text!==text)entry.lines.push({charId:c.id,charName:c.name,text});
             });
         } catch {
-            os.addToast('这段见闻没能保存，原手记已保留', 'info');
+            os.addToast('见闻保存失败，原手记已保留', 'info');
         } finally {
             setBusy(false);
         }
@@ -405,8 +428,8 @@ export default function DesktopPetApp() {
         if(!targets.size)return;
         const shared=entries.some(e=>targets.has(e.id)&&!personalEntry(e,e.lines[0]?.charId));
         if(!await requestConfirm({
-            title:id?'删除这条手记？':'清空所有伙伴的手记？',
-            message:shared?'这会同时移除相关伙伴的共同记录，删除后无法恢复。':'删除后无法恢复。',
+            title:id?'删除此手记？':'清空所有伙伴的手记？',
+            message:shared?'相关伙伴的共同记录将同时移除，删除后无法恢复。':'删除后无法恢复。',
             confirmText:'删除',
         }))return;
         change(s=>{
@@ -476,7 +499,7 @@ export default function DesktopPetApp() {
                                     {showcaseList.map((member,index) => {
                                         const focused = member.id === char?.id;
                                         const sailing=state.pets[member.id]?.outing?.kind==='travel';
-                                        const m = stageMotion.id === member.id ? stageMotion.motion : 'idle';
+                                        const m = stageMotion.id === member.id ? stageMotion.motion : atComputer(state.pets[member.id])?'study':'idle';
                                         return (
                                             <button
                                                 type="button"
@@ -509,7 +532,18 @@ export default function DesktopPetApp() {
                                                     const p=stagePress.current;
                                                     if(p?.pointer!==e.pointerId)return;
                                                     cancelStagePress();
-                                                    if(!p.held){choose(member.id);setStageMenu('');triggerStageMotion(member.id,'touch');}
+                                                    if(p.held){stagePokes.reset();return;}
+                                                    choose(member.id);
+                                                    setStageMenu('');
+                                                    if(m==='pout')return;
+                                                    if(sleeping(m)){
+                                                        stagePokes.reset();
+                                                        triggerStageMotion(member.id,'happy');
+                                                        os.addToast(member.name+' · '+localReaction(state,member.id,'wake'),'info');
+                                                    }else if(stagePokes.poke(member.id,window.performance.now())){
+                                                        triggerStageMotion(member.id,'pout');
+                                                        os.addToast(member.name+' · '+localReaction(state,member.id,'pout'),'info');
+                                                    }else triggerStageMotion(member.id,'touch');
                                                 }}
                                                 onPointerCancel={cancelStagePress}
                                                 onLostPointerCapture={cancelStagePress}
@@ -522,7 +556,7 @@ export default function DesktopPetApp() {
                                                         showEffects
                                                         motion={m}
                                                         motionSeq={stageMotion.id === member.id ? stageMotion.seq : 0}
-                                                        activeTask={state.pets[member.id]?.task?.kind || null}
+                                                        activeTask={petTask(state.pets[member.id])}
                                                     />
                                                 </span>
                                                 {sailing&&<PaperSkiff part="bow"/>}
@@ -587,10 +621,10 @@ export default function DesktopPetApp() {
                                         char={onStage(cared)}
                                         animate
                                         showEffects
-                                        motion={stageMotion.id === cared.id ? stageMotion.motion : 'idle'}
+                                        motion={stageMotion.id === cared.id ? stageMotion.motion : atComputer(pet)?'study':'idle'}
                                         motionSeq={stageMotion.id === cared.id ? stageMotion.seq : 0}
                                         snackIndex={stageMotion.id === cared.id ? stageMotion.snack : null}
-                                        activeTask={pet.task?.kind || null}
+                                        activeTask={petTask(pet)}
                                     />
                                     {pet.outing?.kind==='travel'&&<PaperSkiff part="bow"/>}
                                 </div>
@@ -618,26 +652,29 @@ export default function DesktopPetApp() {
 
                             <section className="tide-care-food">
                                 <fieldset>
-                                    <legend className="tide-care-title">点心铺 <small>点按投喂</small></legend>
+                                    <legend className="tide-care-title">点心铺 <small>点按投喂 · 元气 +{SNACK_ENERGY}</small></legend>
                                     <div className="pet-snacks">
                                         {snacks.map((s, i) => (
                                             <button
                                                 type="button"
                                                 key={s.name}
                                                 disabled={state.coins < s.cost}
-                                                onClick={() =>
+                                                onClick={() => {
+                                                    const order=++serving.current;
                                                     change(
                                                         p => {
                                                             feed(p, cared.id, i, cared.name);
                                                             touchRecentPet(p, cared.id);
                                                         },
                                                         () => {
-                                                            triggerStageMotion(cared.id, 'eat', i);
                                                             petEvent('投喂');
+                                                            // The meal still counts if this page or companion has changed.
+                                                            if(order!==serving.current)return;
+                                                            triggerStageMotion(cared.id, 'eat', i);
                                                             os.addToast(cared.name+' · '+localReaction(state,cared.id,'snack'), 'success');
                                                         },
-                                                    )
-                                                }
+                                                    );
+                                                }}
                                             >
                                                 <span className="pet-snack-art">
                                                     <TideSnackSvg index={i}/>
@@ -706,7 +743,7 @@ export default function DesktopPetApp() {
                         <StickerWorkshop key={char.id} char={char} paper standalone openStudio={()=>{closeMore();setStudio(char.id);}}/>
                     </Suspense>
                     : <div className="pet-sticker-start">
-                        <p>先为{char.name}保存造型就能导出透明立绘。制作动态表情请选择分片素体 01 或 02。</p>
+                        <p>请先为{char.name}保存造型，之后可导出透明立绘。制作动态表情请选择分片素体 01 或 02。</p>
                         <button type="button" onClick={()=>{closeMore();setStudio(char.id);}}>去造型室</button>
                     </div>}
             </TideSheet>}
@@ -719,7 +756,7 @@ export default function DesktopPetApp() {
                         <button aria-label="关闭更多" type="button" onClick={closeMore}><X size={19}/></button>
                     </div>
                     {hasAndroidPet() && <AndroidPetControl char={released && char ? onStage(char) : undefined}
-                        members={active} state={state} size={scalePx} loading={!!loadingLook}/>}
+                        members={active} state={state} size={scalePx}/>}
                     {char?.chibiStudio?.vectorPet?.project && <>
                         <div className="pet-tide-row">桌宠形象<span><b>{char.name}</b></span></div>
                         <div className="pet-tide-segments" role="group" aria-label="桌宠形象">
@@ -728,7 +765,7 @@ export default function DesktopPetApp() {
                             <button type="button" data-on={!still} aria-pressed={!still} disabled={switchingLook}
                                 onClick={()=>void switchLook(char.id,false)}>动态造型</button>
                         </div>
-                        <p className="pet-look-hint">只切换桌宠显示。造型室和表情工坊仍使用动态造型。</p>
+                        <p className="pet-look-hint">仅切换桌宠显示，造型室和表情工坊仍使用动态造型。</p>
                     </>}
                     <div className="pet-tide-segments" role="group" aria-label="星汐舞台">
                         {(['day','night'] as const).map(t=><button type="button" key={t} data-on={(state.tide||'day')===t}
@@ -741,12 +778,7 @@ export default function DesktopPetApp() {
                     <button className="pet-tide-row" type="button" onClick={()=>setMore('background')}>
                         更换背景<span>{photo?'自定义':'默认'}<CaretRight/></span>
                     </button>
-                    <div className="pet-tide-row">悬浮桌宠主题色
-                        <div className="pet-theme-dots" role="group" aria-label="悬浮桌宠主题色">
-                            {THEMES.map(t=><button key={t.id} type="button" className={'pet-theme-dot '+t.id} aria-label={t.label}
-                                title={t.label} aria-pressed={theme===t.id} onClick={()=>change(s=>{s.theme=t.id})}/>)}
-                        </div>
-                    </div>
+                    <PetThemeControl theme={theme}/>
                     <button className="pet-roster-btn pet-tide-row" type="button" onClick={()=>openPickerForSlot(null)}>
                         选择伙伴<span>{active.length} / 3 <CaretRight/></span>
                     </button>

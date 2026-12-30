@@ -7,10 +7,11 @@ import React from 'react';
 import { isSpecialHome } from '../../utils/homeWidgetPage';
 import { Play, Pause, SkipBack, SkipForward } from '@phosphor-icons/react';
 import { isPaperWallpaper, useOS } from '../../context/OSContext';
-import { useMusic } from '../../context/MusicContext';
+import { useMusic, useMusicProgress } from '../../context/MusicContext';
 import { AppID } from '../../types';
 import { useBlobRefUrl } from '../../utils/blobRef';
 import { parseColorLuminance } from '../../utils/blurPolicy';
+import { tapArea } from '../chat/tapArea';
 
 const formatTime = (sec: number) => {
   if (!isFinite(sec) || sec < 0) sec = 0;
@@ -21,7 +22,8 @@ const formatTime = (sec: number) => {
 
 const NowPlayingSquareWidget: React.FC<{ contentColor: string }> = ({ contentColor }) => {
   const { openApp, theme } = useOS();
-  const { current, playing, progress, duration, togglePlay, nextSong, prevSong } = useMusic();
+  const { current, playing, duration, togglePlay, nextSong, prevSong } = useMusic();
+  const { progress } = useMusicProgress();
   const acnh = theme.skin === 'animalcrossing'; // 动森：奶油卡片 + 薄荷进度
   const board = isSpecialHome(theme.skin);
   const paper = !board && !acnh && isPaperWallpaper(theme.wallpaper);
@@ -79,10 +81,12 @@ const NowPlayingSquareWidget: React.FC<{ contentColor: string }> = ({ contentCol
 
         {/* 控件：圆形 AC 按钮 */}
         <div className="flex items-center justify-center gap-3">
+          {/* 组件的字号、结构供组件样式选用；点按范围由图标后的透明块扩大，不占位 */}
           <button aria-label="Previous" onClick={handlePrev} onMouseDown={stopProp} disabled={!hasSong}
             className="w-7 h-7 rounded-full flex items-center justify-center active:scale-90 transition disabled:opacity-30"
             style={{ background: '#fff', border: '2px solid #e0d6c0', color: '#725d42' }}>
             <SkipBack size={12} weight="fill" />
+            {tapArea('-ml-[26px] -mr-[14px] w-10 min-w-10')}
           </button>
           <button aria-label={playing ? 'Pause' : 'Play'} onClick={handlePlay} onMouseDown={stopProp}
             className="w-9 h-9 rounded-full flex items-center justify-center active:scale-95 transition"
@@ -93,6 +97,7 @@ const NowPlayingSquareWidget: React.FC<{ contentColor: string }> = ({ contentCol
             className="w-7 h-7 rounded-full flex items-center justify-center active:scale-90 transition disabled:opacity-30"
             style={{ background: '#fff', border: '2px solid #e0d6c0', color: '#725d42' }}>
             <SkipForward size={12} weight="fill" />
+            {tapArea('-ml-[26px] -mr-[14px] w-10 min-w-10')}
           </button>
         </div>
       </div>
@@ -241,12 +246,12 @@ const NowPlayingSquareWidget: React.FC<{ contentColor: string }> = ({ contentCol
         {/* 进度条 */}
         <div className="flex flex-col gap-0.5">
           <div className="h-[3px] w-full rounded-full overflow-hidden"
-            style={{ background: acnh ? 'rgba(94,72,59,0.15)' : palette.trackBg }}>
+            style={{ background: palette.trackBg }}>
             <div className="h-full rounded-full transition-[width] duration-150"
               style={{
                 width: `${pct}%`,
-                background: acnh ? 'linear-gradient(90deg, #82D5BB, #6fba2c)' : paper ? 'linear-gradient(90deg, #a66f52, #788369)' : 'linear-gradient(90deg, #60a5fa, #c084fc)',
-                boxShadow: acnh || paper ? 'none' : '0 0 6px rgba(192,132,252,0.55)',
+                background: paper ? 'linear-gradient(90deg, #a66f52, #788369)' : 'linear-gradient(90deg, #60a5fa, #c084fc)',
+                boxShadow: paper ? 'none' : '0 0 6px rgba(192,132,252,0.55)',
               }} />
           </div>
           <div className="flex justify-between text-[7.5px] uppercase font-medium opacity-50" style={{ letterSpacing: '0.15em' }}>
@@ -265,6 +270,7 @@ const NowPlayingSquareWidget: React.FC<{ contentColor: string }> = ({ contentCol
             disabled={!hasSong}
           >
             <SkipBack size={14} weight="fill" />
+            {tapArea('-ml-[27px] -mr-[13px] w-10 min-w-10')}
           </button>
           <button
             aria-label={playing ? 'Pause' : 'Play'}
@@ -287,6 +293,7 @@ const NowPlayingSquareWidget: React.FC<{ contentColor: string }> = ({ contentCol
             disabled={!hasSong}
           >
             <SkipForward size={14} weight="fill" />
+            {tapArea('-ml-[27px] -mr-[13px] w-10 min-w-10')}
           </button>
         </div>
       </div>

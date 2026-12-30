@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Anniversary, Task } from '../types';
 import { DB } from './db';
-import { editDailyScheduleSlot, getLocalDailySchedule } from './dailySchedule';
+import { addDailyScheduleSlot, editDailyScheduleSlot, getLocalDailySchedule, updateShownSchedule } from './dailySchedule';
 import { CONTRACT_APPOINTMENTS_CHANGED, contractSlotsForDay, contractTimestamp, findContractConflict, previewContractAppointment } from './contractAppointments';
 import { ChatParser } from './chatParser';
 import { applyScheduleChanges } from './scheduleChange';
@@ -48,6 +48,33 @@ it('固定时段按读取时的约定覆盖，改期/取消准确还原被遮住
     expect((await read())?.slots.map(s => s.activity)).toEqual(['早餐', '一起看电影', '散步']);
     await DB.deleteAnniversary(entry.id);
     expect(await read()).toEqual({ ...base, coverImage: 'new cover' });
+});
+
+it('面板上删除时段按库里最新的改：固定约定不写进日程，被它占住的时段还在', async () => {
+    const entry = make('shown-edit', 'shown-edit-role');
+    const at = new Date('2028-01-01T16:31Z');
+    const read = () => getLocalDailySchedule(entry.charId, at, 'America/Los_Angeles');
+    const covered = { startTime: '08:30', activity: '早餐' }, walk = { startTime: '16:00', activity: '散步' }, dinner = { startTime: '19:00', activity: '晚饭' };
+    await DB.saveAnniversary(entry);
+    await DB.saveDailySchedule({ id: entry.charId + '_2028-01-01', date: '2028-01-01', charId: entry.charId, generatedAt: at.getTime(), slots: [covered, walk, dinner] });
+    const updated = await updateShownSchedule((await read())!, latest => ({ ...latest, slots: latest.slots.filter(slot => slot.activity !== '散步') }));
+    expect(updated).toEqual(await read());
+    expect(updated!.slots.map(slot => slot.activity)).toEqual(['一起看电影', '晚饭']);
+    expect((await DB.getDailySchedule(entry.charId, '2028-01-01'))!.slots).toEqual([covered, dinner]);
+});
+
+it('面板上添加时段按时间归位、固定约定不写进日程；与现有时段或约定同一时刻时不写入', async () => {
+    const entry = make('shown-add', 'shown-add-role');
+    const at = new Date('2028-01-01T16:31Z');
+    const read = () => getLocalDailySchedule(entry.charId, at, 'America/Los_Angeles');
+    const early = { startTime: '7:00', activity: '看书' }, dinner = { startTime: '19:00', activity: '晚饭' }, gym = { startTime: '15:00', activity: '健身' };
+    await DB.saveAnniversary(entry);
+    await DB.saveDailySchedule({ id: entry.charId + '_2028-01-01', date: '2028-01-01', charId: entry.charId, generatedAt: at.getTime(), slots: [early, dinner] });
+    const add = async (slot: typeof gym) => updateShownSchedule((await read())!, latest => addDailyScheduleSlot(latest, slot));
+
+    expect((await add(gym))!.slots.map(slot => slot.activity)).toEqual(['看书', '一起看电影', '健身', '晚饭']);
+    for (const startTime of ['07:00', '08:30', '15:00']) expect(await add({ startTime, activity: '重复' })).toBeNull();
+    expect((await DB.getDailySchedule(entry.charId, '2028-01-01'))!.slots).toEqual([early, gym, dinner]);
 });
 
 it('跨表并发确认同一约定只成功一次，另一角色的私事不进入查询', async () => {

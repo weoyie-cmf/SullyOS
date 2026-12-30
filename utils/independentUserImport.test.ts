@@ -5,13 +5,15 @@ import { commitSpaceRows, readSpaceStore } from './userSpaceData';
 import { listUserSpaces, saveUserSpaces, readSpaceLocal } from './userSpaces';
 import { importUserSpaces } from './userSpaceBackup';
 import { importLegacyAsIndependentUser } from './legacyIndependentUserImport';
-import { writeV2Backup, openLegacyBackup, pendingBackupField } from './backupFormat';
+import { LEGACY_MARKET_KEY, MARKET_RECORD_ID } from './vrWorld/marketStore';
+import { openLegacyBackup, pendingBackupField } from './backupFormat';
 import { openBackupZip } from './backupZipReader';
-import { remapIndependentUser } from './independentUserImport';
+import { remapIndependentUser } from '../test/fixtures/remapIndependentUser';
 import { openCollaborationSpace } from '../features/collaboration/store';
 import * as activeMsgStore from './activeMsgStore';
 import * as spaceData from './userSpaceData';
 import * as archiveWriter from './backupArchiveWriter';
+import { writeV2Backup } from '../test/fixtures/legacyBackupWriter';
 
 beforeEach(async () => {
     localStorage.clear();
@@ -22,6 +24,35 @@ beforeEach(async () => {
     localStorage.setItem('os_api_config', 'original-api');
 });
 afterEach(() => vi.restoreAllMocks());
+
+it.each(['单人存档', '旧镜像', '多用户旧键'] as const)('迁入%s时市场进新用户主库，角色、账本和已送达引用一起换号', async source => {
+    const market = { accounts: { same: { balance: 30 } }, inventory: [{ ownerId: 'same' }],
+        ledger: [{ text: 'same', participants: ['same'], deliveredTo: ['same'] }] };
+    const raw = JSON.stringify(market);
+    const sourceCharacters = [{ id: 'same', name: '角色' }];
+    const original = await openSpaceDB('default');
+    await commitSpaceRows(original, { vr_settings: [{ id: MARKET_RECORD_ID, raw: '原用户存档' }] });
+    const zip = source === '多用户旧键' ? await archive() : null;
+    if (zip) {
+        const manifest = JSON.parse(await zip.file('user-spaces.json')!.async('string'));
+        manifest.spaces[0].local[LEGACY_MARKET_KEY] = raw;
+        zip.file('user-spaces.json', JSON.stringify(manifest));
+    }
+    const [space] = zip ? await importUserSpaces(zip, false, { asNewUsers: true }) : await importLegacyAsIndependentUser({
+        characters: sourceCharacters,
+        assets: [{ id: 'ls_mirror_v1', data: { data: { [LEGACY_MARKET_KEY]: source === '旧镜像' ? raw : '旧值' } } }],
+        ...(source === '单人存档' ? { sarLocalState: { version: 1, fishingMarket: market } } : {}),
+    } as any, null);
+    const db = await openSpaceDB(space.id);
+    const [{ id }] = await readSpaceStore(db, 'characters');
+    expect(id).not.toBe('same');
+    const [record] = await readSpaceStore(db, 'vr_settings');
+    expect(record.id).toBe(MARKET_RECORD_ID);
+    expect(JSON.parse(record.raw)).toEqual({ accounts: { [id]: { balance: 30 } }, inventory: [{ ownerId: id }],
+        ledger: [{ text: 'same', participants: [id], deliveredTo: [id] }] });
+    expect(readSpaceLocal(space.id)[LEGACY_MARKET_KEY]).toBeUndefined();
+    expect(await readSpaceStore(original, 'vr_settings')).toEqual([{ id: MARKET_RECORD_ID, raw: '原用户存档' }]);
+});
 
 async function archive(mode = 'full', malformed = false) {
     const zip = new JSZip();
@@ -364,7 +395,7 @@ it('aborts a legacy migration when the backup file itself stops being readable, 
     const error = await importLegacyAsIndependentUser(data as any, zip, { onDamagedAsset }).catch(e => e);
     expect(error).toBeInstanceOf(DOMException);
     expect(error.name).toBe('NotReadableError');
-    expect(error.message).toContain('备份文件已经读不出来了');
+    expect(error.message).toContain('备份文件已无法读取');
     expect(onDamagedAsset).not.toHaveBeenCalled();
     expect(listUserSpaces()).toHaveLength(1);
 });

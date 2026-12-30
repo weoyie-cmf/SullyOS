@@ -1,12 +1,10 @@
 /**
  * 瑞幸 MCP 工具桥
  *
- * 职责 (与 mcdToolBridge 同构):
+ * 职责:
  * 1. 把 MCP 工具定义 (JSONSchema) 转成 OpenAI function-calling 的 tools 数组
  * 2. 给主对话注入"瑞幸点单服务"的 system 提示词
- * 3. 判定哪些工具属于"终结性"操作 (下单成功后自动结束瑞幸请求)
- * 4. 给前端 LuckinCard 一个"工具结果该渲染成什么卡片"的暗示函数
- * 5. LuckinMiniApp 协同模式: 实时快照 + 推荐工具
+ * 3. 给前端 LuckinCard 一个"工具结果该渲染成什么卡片"的暗示函数
  *
  * 工具循环本身写在 useChatAI.ts 里。
  *
@@ -17,9 +15,11 @@
  *         queryOrderDetailInfo(orderId*) / cancelOrder(orderId*)
  * 信封: { code:0, msg:'success', data:..., success:true }
  * 注意: 瑞幸没有"收货地址/配送模式"工具 —— 门店按经纬度查, 下单也带经纬度 (取餐码自提模式)。
+ * 经纬度由宿主在发出前填 (utils/luckinLocation.ts), 不出现在工具定义和提示词里。
  */
 
 import { listLuckinTools, LuckinToolDef } from './luckinMcpClient';
+import { omitCoordinates } from './luckinLocation';
 
 // ========== OpenAI tools schema ==========
 
@@ -95,7 +95,12 @@ const sanitizeParameters = (inputSchema: any): any => {
         ? sanitizeSchemaForGemini(inputSchema)
         : { type: 'object', properties: {} };
     if (base.type !== 'object') return { type: 'object', properties: {} };
-    if (!base.properties) base.properties = {};
+    base.properties = omitCoordinates(base.properties || {});
+    // 位置由宿主填，模型看不到这两个参数，也就不会来问或自己编
+    if (base.required) {
+        base.required = base.required.filter((name: string) => base.properties[name]);
+        if (!base.required.length) delete base.required;
+    }
     return base;
 };
 
@@ -113,7 +118,7 @@ export const luckinToolsToOpenAI = (tools: LuckinToolDef[]): OpenAITool[] => {
 /** 拉工具并转成 OpenAI 兼容格式; 失败返回 null (调用方应跳过工具注入) */
 export const fetchOpenAIToolsForLuckin = async (): Promise<OpenAITool[] | null> => {
     try {
-        const tools = await listLuckinTools(false);
+        const tools = await listLuckinTools();
         if (!tools.length) return null;
         return luckinToolsToOpenAI(tools);
     } catch (e) {
@@ -137,7 +142,7 @@ export const LUCKIN_SYSTEM_PROMPT = `
 - 拿不准的细节(冷热/糖度/杯型)按 TA 一贯偏好定; 真没头绪再用一句话确认。
 
 # 工具链 (你自己调, 别让用户调)
-1. **queryShopList**{ deptName?, longitude, latitude } 查门店, 拿 deptId。经纬度系统已在下方给你, 直接用。**用户提到地点/商圈/门店名 (如"花溪公园附近""XX广场店") → 把那个词当 deptName 传** (瑞幸门店多按商圈命名, 能筛中); 用户没提门店 → 不传 deptName, 直接用当前经纬度取最近的店。
+1. **queryShopList**{ deptName? } 查门店, 拿 deptId。位置由系统自动带上, 你看不到也不用问。**用户提到地点/商圈/门店名 (如"花溪公园附近""XX广场店") → 把那个词当 deptName 传** (瑞幸门店多按商圈命名, 能筛中); 用户没提门店 → 不传 deptName, 直接取离用户选定位置最近的店。
 2. **searchProductForMcp**{ deptId, query } 搜商品, 拿 productId+skuCode+productAttrs(规格)。
 3. **switchProduct**{ deptId, productId, skuCode, attrOperationParam:{attributeId, subAttr:{attributeId, operation:3}}, amount } 切规格(冰/热、杯型、糖度) —— **按 TA 偏好把规格调对**, 切完 skuCode 会变, 用新的。
 4. **queryProductDetailInfo**{ deptId, productId } 看商品全部规格。
@@ -151,25 +156,9 @@ export const LUCKIN_SYSTEM_PROMPT = `
 ---
 `;
 
-/** 尾部小提醒 (注入在 messages 数组的最后, 主消息之前)。 */
-export const LUCKIN_TAIL_REMINDER = `[瑞幸点单助手 ON · **永远用角色语气给一段文字回复, 别空回**; 工具结果有卡片自动展示, 别复读菜单 / 别画 markdown 表格; 链路: queryShopList(带经纬度) → searchProductForMcp(deptId+query) → previewOrder → createOrder(带经纬度); productId+skuCode 必须成对来自搜索返回, 不要编; amount 整数; 经纬度没有就问用户别瞎编]`;
-
-// ========== 终结性工具判定 (下单成功后自动结束) ==========
-
-const TERMINAL_TOOL_PATTERNS: RegExp[] = [
-    /^createOrder$/i,
-    /create.*order/i,
-    /下单/i,
-];
-
-export const isTerminalToolCall = (toolName: string, success: boolean): boolean => {
-    if (!success) return false;
-    return TERMINAL_TOOL_PATTERNS.some(p => p.test(toolName));
-};
-
 // ========== 卡片类型暗示 (给前端 LuckinCard 用) ==========
 
-export type LuckinCardKind = 'menu' | 'order' | 'store' | 'coupon' | 'activity' | 'address' | 'cart' | 'generic';
+export type LuckinCardKind = 'menu' | 'order' | 'store' | 'generic';
 
 export const inferCardKind = (toolName: string): LuckinCardKind => {
     const t = toolName || '';
@@ -192,180 +181,11 @@ interface MsgLike {
     type?: string;
 }
 
-/** 从消息列表推导：当前 chatId 下"瑞幸请求"是否处于激活态 */
-export const isLuckinActivatedInMessages = (messages: MsgLike[]): boolean => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const m = messages[i];
-        const meta = m.metadata || {};
-        if (meta.luckinDeactivate) return false;
-        if (meta.luckinActivate) return true;
-        if (m.role === 'user' && typeof m.content === 'string') {
-            const c = m.content.trim();
-            if (c === LUCKIN_DEACTIVATE_TRIGGER) return false;
-            if (c === LUCKIN_ACTIVATE_TRIGGER) return true;
-        }
-    }
-    return false;
-};
-
-// ========== LuckinMiniApp 协同模式: 给主 systemPrompt 追加的上下文块 ==========
-
-export interface LuckinMiniAppSnapshot {
-    open: boolean;
-    step?: 'location' | 'store' | 'menu' | 'review';
-    deptId?: number | string;
-    storeName?: string;
-    /** 购物车 (code = skuCode) */
-    cart?: Array<{ code: string; productId?: number | string; name: string; price?: any; qty: number; spec?: string }>;
-    /** 已搜到的商品 (skuCode → {name, price, productId}) */
-    menuItems?: Record<string, { name?: string; price?: string | number; productId?: number | string; spec?: string }>;
-}
-
-/**
- * char 在小程序里能调的"建议加购"工具。
- * 不真改购物车, 只把建议作为一张"提案"卡渲染到 chat 面板, 让用户决定。
- */
-export const LUCKIN_PROPOSE_TOOL = {
-    type: 'function' as const,
-    function: {
-        name: 'propose_cart_items',
-        description: '当你想给用户推荐 1~N 杯饮品/商品加进购物车时调用这工具。用户会在小程序聊天里看到一张"char 想加这些"小卡片, 每项带"+ 加进购物车"按钮自己决定。这不是真下单。\n\n**前置硬条件**: 必须等到 system prompt 里出现"当前已搜到的商品"清单后再调; 用户还没搜过商品时菜单是空的, 任何 code 都是凭印象编的, 会被拒。这种时候用文字陪聊, 或者建议用户搜个关键词。',
-        parameters: {
-            type: 'object',
-            properties: {
-                items: {
-                    type: 'array',
-                    description: '推荐项列表 (1~6 件最佳)',
-                    items: {
-                        type: 'object',
-                        properties: {
-                            code: { type: 'string', description: '商品 skuCode, **必须**是当前 system prompt 里"当前已搜到的商品"清单 = 号左边那串 (形如 SP9636-00001)。**绝对不能**用商品名当 code。' },
-                            name: { type: 'string', description: '商品名 (跟菜单一致)' },
-                            qty: { type: 'integer', description: '推荐数量', minimum: 1, maximum: 10 },
-                            reason: { type: 'string', description: '一句话说为什么推这个 (口味/搭配/划算), 30 字内' }
-                        },
-                        required: ['code', 'name', 'qty']
-                    },
-                    minItems: 1
-                },
-                overall_note: { type: 'string', description: '整体推荐理由 (可选, 50 字内)' }
-            },
-            required: ['items']
-        }
-    }
-};
-
-/**
- * 把 char 在 propose_cart_items 里塞的 items 里所有 code 按菜单(skuCode 字典)校准。
- */
-export const autoFixProposalCodesByName = (
-    items: any[],
-    menuItems: Record<string, { name?: string; price?: string | number }> | undefined
-): { fixed: any[]; fixes: Array<{ from: string; to: string; name: string }> } => {
-    const fixes: Array<{ from: string; to: string; name: string }> = [];
-    if (!items?.length || !menuItems || !Object.keys(menuItems).length) {
-        return { fixed: items || [], fixes };
-    }
-    const menuKeys = Object.keys(menuItems);
-    const nameToCode: Record<string, string> = {};
-    for (const k of menuKeys) {
-        const nm = String(menuItems[k]?.name || '').trim();
-        if (nm) nameToCode[nm] = k;
-    }
-    const fixed = items.map((it: any) => {
-        const origCode = String(it?.code || '').trim();
-        if (origCode && menuItems[origCode]) return it;
-        const target = String(it?.name || origCode || '').trim();
-        if (!target) return it;
-        if (nameToCode[target]) {
-            const realCode = nameToCode[target];
-            fixes.push({ from: origCode, to: realCode, name: target });
-            return { ...it, code: realCode, name: menuItems[realCode].name };
-        }
-        let bestKey: string | null = null;
-        let bestLen = 0;
-        for (const k of menuKeys) {
-            const nm = String(menuItems[k]?.name || '').trim();
-            if (!nm) continue;
-            if (nm === target) { bestKey = k; bestLen = nm.length; break; }
-            if (nm.includes(target) || target.includes(nm)) {
-                if (nm.length > bestLen) { bestKey = k; bestLen = nm.length; }
-            }
-        }
-        if (bestKey) {
-            fixes.push({ from: origCode, to: bestKey, name: menuItems[bestKey].name || target });
-            return { ...it, code: bestKey, name: menuItems[bestKey].name };
-        }
-        return it;
-    });
-    return { fixed, fixes };
-};
-
-export const buildLuckinMiniAppContextBlock = (snap?: LuckinMiniAppSnapshot, userName: string = '用户'): string => {
-    if (!snap || !snap.open) return '';
-    const lines: string[] = [];
-    lines.push('');
-    lines.push('---');
-    lines.push(`[瑞幸协同点单 — ${userName} 现在打开了瑞幸小程序, 跟你一起选]`);
-    lines.push('');
-    lines.push('# 当前状态 (实时)');
-    const stepLabel = snap.step === 'location' ? '定位中'
-        : snap.step === 'store' ? '选门店'
-        : snap.step === 'menu' ? '搜商品/浏览'
-        : snap.step === 'review' ? '确认订单' : '?';
-    lines.push(`- 步骤: ${stepLabel}`);
-    if (snap.storeName || snap.deptId) lines.push(`- 门店: ${snap.storeName || snap.deptId}${snap.deptId ? ` (deptId=${snap.deptId})` : ''}`);
-    const cart = snap.cart || [];
-    if (cart.length) {
-        const total = cart.reduce((s, l) => {
-            const p = typeof l.price === 'string' ? parseFloat(l.price) : (typeof l.price === 'number' ? l.price : 0);
-            return s + (isFinite(p) ? p * l.qty : 0);
-        }, 0);
-        lines.push(`- 购物车 (${cart.length} 项, 合计约 ¥${total.toFixed(2)}):`);
-        for (const l of cart) {
-            const p = typeof l.price === 'string' ? parseFloat(l.price) : (typeof l.price === 'number' ? l.price : 0);
-            lines.push(`    · ${l.name}${l.spec ? ` (${l.spec})` : ''} ×${l.qty}${isFinite(p) && p > 0 ? ` (¥${p.toFixed(2)}/份)` : ''}`);
-        }
-    } else {
-        lines.push(`- 购物车: 空`);
-    }
-    lines.push('');
-
-    const menuLoaded = !!(snap.menuItems && Object.keys(snap.menuItems).length);
-    if (!menuLoaded) {
-        lines.push(`# 当前已搜到的商品: ❌ 还没搜 (用户还在定位 / 选门店, 或还没搜关键词)`);
-        lines.push(`**这一阶段不要调 propose_cart_items**: 没有商品字典, 你 propose 出去的任何 code 都会被拒。可以建议用户搜个关键词 (如"拿铁"/"美式"/"生椰"), 等"当前已搜到的商品"清单出来后再推荐。`);
-        lines.push('');
-    } else {
-        const entries = Object.entries(snap.menuItems!).filter(([, m]: any) => m?.name).slice(0, 120);
-        lines.push(`# 当前已搜到的商品 (${entries.length} 项, 推荐时从这里挑)`);
-        lines.push('格式: `skuCode=商品名 ¥到手价` ← propose_cart_items 的 code 字段必须用这里的 skuCode (= 号左边那串, 形如 SP9636-00001), 不要用商品名');
-        for (const [code, m] of entries) {
-            const v = m as any;
-            if (!v?.name) continue;
-            lines.push(`- ${code}=${v.name}${v.price != null ? ` ¥${v.price}` : ''}`);
-        }
-        lines.push('');
-    }
-
-    lines.push(`# 协同规则 (这段优先级高于其它通用规则)`);
-    lines.push(`- ${userName} 在小程序里跟你聊"喝啥 / 帮我挑 / 这个怎么样", 你按平时人设自然回应。`);
-    lines.push(`- 真要推荐具体商品时, **优先调 \`propose_cart_items\` 工具**把推荐推到 UI (用户会看到 "+ 加进购物车" 卡片自己决定)。`);
-    lines.push(`- **propose 工具的 code 必须是上面清单里的 skuCode**, **绝对不能把商品名当 code 传**。code 错了用户加不到购物车。如果你不确定 code, 宁可不推、或建议用户先搜一下。`);
-    lines.push(`- 工具调用后**还可以继续聊**, 解释为啥推这些 / 调侃几句, 这是文字部分, 不要再复读商品名 (卡片里已显示)。`);
-    lines.push(`- **不要画 markdown 表格 / 不要贴 code**, 那些信息小程序界面已经在显示。`);
-    lines.push(`- **你不能直接改购物车 / 不能直接下单**, 工具只是推送建议, 加减、敲定都要 ${userName} 在小程序里自己点。`);
-    lines.push('---');
-    return lines.join('\n');
-};
-
 // ========== 会话状态沉淀 (真实工具名/字段) ==========
 
 interface LuckinSessionState {
     deptId?: number | string;
     storeName?: string;
-    longitude?: number;
-    latitude?: number;
     knownProducts: Array<{ skuCode: string; productId?: number | string; name?: string; price?: string | number }>;
     lastOrderId?: string;
 }
@@ -429,11 +249,7 @@ export const extractLuckinSessionState = (messages: MsgLike[]): LuckinSessionSta
             if (first && typeof first === 'object') {
                 if (state.deptId == null) state.deptId = (first as any).deptId;
                 state.storeName = state.storeName || pickStr(first, ['deptName']);
-                if ((first as any).longitude != null) state.longitude = (first as any).longitude;
-                if ((first as any).latitude != null) state.latitude = (first as any).latitude;
             }
-            if (args.longitude != null) state.longitude = args.longitude;
-            if (args.latitude != null) state.latitude = args.latitude;
         }
         // 商品搜索 / 切换 / 详情
         if (/searchProduct|switchProduct|queryProductDetail|product/i.test(tool)) {
@@ -457,9 +273,6 @@ export const buildLuckinSessionContextPrompt = (state: LuckinSessionState): stri
     if (state.deptId != null) {
         lines.push(`- 当前选中门店: deptId=${state.deptId}${state.storeName ? ` (${state.storeName})` : ''}`);
     }
-    if (state.longitude != null && state.latitude != null) {
-        lines.push(`- 当前经纬度 (createOrder/queryShopList 复用这组): longitude=${state.longitude}, latitude=${state.latitude}`);
-    }
     if (state.lastOrderId) {
         lines.push(`- 最近订单号: ${state.lastOrderId}`);
     }
@@ -477,16 +290,16 @@ export const buildLuckinSessionContextPrompt = (state: LuckinSessionState): stri
 
 // ========== 聊天模式 (点"瑞一杯"激活, 角色直接调真实 8 工具) ==========
 
+/** 坐标不在这里：这份状态会进提示词，坐标只在 utils/luckinLocation.ts 的内存里。 */
 export interface LuckinChatState {
     active: boolean;
-    longitude?: number;
-    latitude?: number;
+    /** 选的城市名，或「我的定位」这类说明 */
     cityName?: string;
 }
 
 /**
  * 角色聊天点单模式: 拼出要追加到 system prompt 的整段。
- * = 私人咖啡师提示词 + 当前定位 + 本轮已沉淀的门店/商品/订单状态。
+ * = 私人咖啡师提示词 + 选定位置的名称 + 本轮已沉淀的门店/商品/订单状态。
  */
 export const buildLuckinChatSystemBlock = (
     state: LuckinChatState | undefined,
@@ -495,12 +308,7 @@ export const buildLuckinChatSystemBlock = (
 ): string => {
     if (!state?.active) return '';
     let block = LUCKIN_SYSTEM_PROMPT.split('用户').join(userName);
-    // 定位
-    if (state.longitude != null && state.latitude != null) {
-        block += `\n[当前定位 — queryShopList / createOrder 直接用这组经纬度, 别再问用户]\n- longitude: ${state.longitude}\n- latitude: ${state.latitude}${state.cityName ? `\n- 大概位置: ${state.cityName}` : ''}\n`;
-    } else {
-        block += `\n[当前定位: ❌ 还没拿到。queryShopList 的经纬度必填 —— 先用一句话问 ${userName} 在哪个城市/商圈, 或用城市中心坐标(如北京 116.40,39.90 / 上海 121.47,31.23)调 queryShopList 再用 deptName 缩小。别编精确坐标。]\n`;
-    }
+    block += `\n[点单位置: 已选定${state.cityName ? `「${state.cityName}」` : ''}。查门店时系统自动带上, 不要填写或询问经纬度; 要换到别的城市, 请 ${userName} 点聊天顶部的「改定位」]\n`;
     // 已沉淀状态 (门店 / 商品 / 订单)
     const session = buildLuckinSessionContextPrompt(extractLuckinSessionState(messages));
     if (session) block += session;

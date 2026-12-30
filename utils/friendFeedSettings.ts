@@ -23,7 +23,6 @@ export interface FriendFeedSettings {
     layout: 'paper' | 'timeline' | 'compact';
     fontSize: 14 | 16 | 18;
     showCover: boolean;
-    replyMode: 'piggyback' | 'immediate';
     npcEnabled: boolean;
     realContentEnabled: boolean;
     hideRealPosts: boolean;
@@ -38,7 +37,7 @@ export const defaultFriendFeedSettings = (): FriendFeedSettings => ({
     weiboHomeMode: 'default',
     coverImages: {},
     interactionPrompt: DEFAULT_FRIEND_FEED_PROMPT, npcPrompt: DEFAULT_FRIEND_NPC_PROMPT, theme: 'moments', layout: 'paper', fontSize: 14, showCover: true,
-    replyMode: 'immediate', npcEnabled: true, realContentEnabled: false, hideRealPosts: false, shareImagesEnabled: false,
+    npcEnabled: true, realContentEnabled: false, hideRealPosts: false, shareImagesEnabled: false,
     characterWeights: {}, contentWeights: {self: 60, related: 30, stranger: 10}, identities: {},
 });
 export function connectedWeiboProfile(settings: FriendFeedSettings, uid: string | undefined) {
@@ -83,15 +82,13 @@ export function resolveFriendFeedSettings(value?: Partial<FriendFeedSettings> | 
         weiboProfile:value?.weiboProfile && /^\d{4,25}$/.test(value.weiboProfile.uid) && typeof value.weiboProfile.name==='string' && value.weiboProfile.name.trim()
             ? {uid:value.weiboProfile.uid,name:value.weiboProfile.name.trim().slice(0,150),
                 avatar:typeof value.weiboProfile.avatar==='string' && /^https:\/\/[a-z\d.-]+\.sinaimg\.cn\/[^\s]{1,1900}$/i.test(value.weiboProfile.avatar)?value.weiboProfile.avatar:undefined}:undefined,
-        coverImages:record(value?.coverImages)?Object.fromEntries(Object.entries(value.coverImages).filter((entry):entry is [string,string]=>typeof entry[1]==='string'&&/^blobref:[a-zA-Z0-9_-]+$/.test(entry[1]))):{},
+        coverImages:record(value?.coverImages)?Object.fromEntries(Object.entries(value.coverImages).filter((entry):entry is [string,string]=>typeof entry[1]==='string'&&(entry[1]===''||/^blobref:[a-zA-Z0-9_-]+$/.test(entry[1])))):{},
         interactionPrompt: typeof value?.interactionPrompt === 'string' ? value.interactionPrompt.slice(0, 3000) : defaults.interactionPrompt,
         npcPrompt: typeof value?.npcPrompt === 'string' ? value.npcPrompt.slice(0, 3000) : defaults.npcPrompt,
         theme: ['island', 'moments', 'insta', 'journal', 'weibo', 'twitter'].includes(value?.theme || '') ? value!.theme! : defaults.theme,
         layout: ['paper', 'timeline', 'compact'].includes(value?.layout || '') ? value!.layout! : defaults.layout,
         fontSize: [14, 16, 18].includes(value?.fontSize || 0) ? value!.fontSize! : defaults.fontSize,
         showCover: typeof value?.showCover === 'boolean' ? value.showCover : defaults.showCover,
-        // Legacy backups may contain piggyback; user comments now always reply immediately.
-        replyMode: 'immediate',
         realContentEnabled: value?.realContentEnabled === true,
         hideRealPosts: value?.hideRealPosts === true,
         shareImagesEnabled: value?.shareImagesEnabled === true,

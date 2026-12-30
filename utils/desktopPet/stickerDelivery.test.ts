@@ -2,6 +2,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import { DB, openDB } from '../db';
 import { getBlobForRef } from '../blobRef';
+import { AppID } from '../../types';
+import { writeDisabledApps } from '../disabledApps';
 import { ChatPrompts } from '../chatPrompts';
 import { commitSpaceRows } from '../userSpaceData';
 import { saveUserSpaces } from '../userSpaces';
@@ -22,7 +24,7 @@ const png = new Blob([Uint8Array.from(Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGM8kRfFgA0wYRUdtBIAPOUBoN377ToAAAAASUVORK5CYII=', 'base64'))], { type: 'image/png' });
 const heart = { pose: 'reaction-heart', label: '画爱心', blob: png };
 const gasp = { pose: 'reaction-huh', label: '疑惑', blob: new Blob([png, '2'], { type: 'image/png' }) };
-const options = { project, sully: false };
+const options = { project };
 const messages = () => DB.getMessagesByCharId(a.id, true);
 const group = { id: 'chibi_stickers_' + a.id, name: '我的专属表情', allowedCharacterIds: [a.id] };
 const next = async () => (await prepareStickerDelivery(a.id))!;
@@ -50,6 +52,7 @@ it('自己的桌宠直接进个人分组，改名后和同批都去重，备份�
     const archive=async(mode:'text_only'|'media_only'|'full')=>
         JSZip.loadAsync(await (await exportUserSpaces(mode,'current')).arrayBuffer());
     const text=await archive('text_only'),media=await archive('media_only'),full=await archive('full');
+    await commitSpaceRows(await openDB(), { emojis: [] }, true); // 恢复到没有这些内容的设备，本机有的图会留下
     await importUserSpaces(text);
     expect((await DB.getEmojis())[0].chibiSource?.projectRef).toBe('');
     await importUserSpaces(media);
@@ -76,7 +79,7 @@ it('分组已改为角色可用时另建私人分组，并发写入不覆盖旧�
     const shared={...folder,personalOnly:false,allowedCharacterIds:[a.id]};
     await DB.saveEmojiCategory(shared);
     await expect(importSticker({name:'迟到的写入',group:folder.name,read:async()=>gasp.blob},folder,false,
-        new Map(),undefined,{project,pose:gasp.pose,sully:false})).rejects.toThrow('分组已更改');
+        new Map(),{project,pose:gasp.pose})).rejects.toThrow('分组已更改');
     const saves=await Promise.all([0,1].map(()=>installPersonalStickers([heart],project,signal)));
     expect(saves.map(s=>s.added).sort()).toEqual([0,1]);
     const rows=await DB.getEmojis(),groups=await DB.getEmojiCategories();
@@ -186,6 +189,7 @@ it('待收卡经文字＋媒体或全量备份还原仍可签收，补图不覆�
     const archive = async (mode: 'full' | 'media_only' | 'text_only') =>
         JSZip.loadAsync(await (await exportUserSpaces(mode, 'current')).arrayBuffer());
     const full = await archive('full'), text = await archive('text_only'), media = await archive('media_only');
+    await commitSpaceRows(await openDB(), { messages: [] }, true); // 恢复到没有这些内容的设备，本机有的图会留下
     await importUserSpaces(text);
     const empty = (await messages())[0];
     expect(stickerCard(empty)!.items[0].url).toBe('');
@@ -203,4 +207,12 @@ it('待收卡经文字＋媒体或全量备份还原仍可签收，补图不覆�
     const installed = (await DB.getEmojis())[0];
     expect((await getBlobForRef(installed.url))?.size).toBe(png.size);
     expect(await (await getBlobForRef(installed.chibiSource!.projectRef))!.text()).toEqual(await project.text());
+});
+
+it('桌宠停用期间不提起也不签收，礼物留到重新启用后的下一次回复', async () => {
+    await deliverStickerPack(a, [heart], options);
+    writeDisabledApps([AppID.DesktopPet]);
+    expect(await prepareStickerDelivery(a.id)).toBeUndefined();
+    writeDisabledApps([]);
+    expect((await prepareStickerDelivery(a.id))?.packIds).toHaveLength(1);
 });

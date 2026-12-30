@@ -18,10 +18,9 @@ vi.mock('./activeMsgRuntime', () => ({ catchUpMissedPushesManually: mock.catchUp
 vi.mock('./analytics', () => ({ trackEvent: vi.fn(), bucketRetryCount: vi.fn() }));
 import PushSubscriptionPanel from '../components/settings/PushSubscriptionPanel';
 
-const nativeReady = { supported: true, permission: 'granted', hasSubscription: true, transport: 'unified-push', localEndpoint: 'https://ntfy.example.test/device', distributor: 'io.heckel.ntfy' };
+const nativeReady = { supported: true, permission: 'granted', hasSubscription: true, transport: 'unified-push', localEndpoint: 'https://ntfy.example.test/device' };
 let root: Root;
 let host: HTMLDivElement;
-const onOpenSettings = vi.fn();
 const addToast = vi.fn();
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,7 +34,7 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
-const render = async () => { await act(async () => root.render(React.createElement(PushSubscriptionPanel, { addToast, onOpenSettings }))); };
+const render = async () => { await act(async () => root.render(React.createElement(PushSubscriptionPanel, { addToast }))); };
 const click = async (text: string) => {
   const button = [...host.querySelectorAll('button')].find(button => button.textContent === text);
   expect(button).toBeTruthy(); await act(async () => button!.click());
@@ -55,11 +54,9 @@ describe('通知状态按实际通道展示', () => {
     expect(mock.browser).not.toHaveBeenCalled();
     expect(mock.compare).toHaveBeenCalledWith(nativeReady.localEndpoint, expect.objectContaining({ endpoint: nativeReady.localEndpoint }));
     expect(host.textContent).toContain('已连接');
-    expect(host.textContent).toContain('已登记（就是这台设备）');
-    expect(host.querySelector('.text-rose-600')).toBeNull();
+    expect(host.textContent).toContain('已登记（此设备）');
+    expect(host.querySelector('.text-red-700')).toBeNull();
     expect(host.textContent).not.toContain('重置订阅');
-    await click('打开配置与通知测试');
-    expect(onOpenSettings).toHaveBeenCalledOnce();
     expect(mock.reset).not.toHaveBeenCalled();
   });
   it('APK 真的缺少 ntfy 或通知权限时给出可处理的提示', async () => {
@@ -67,7 +64,7 @@ describe('通知状态按实际通道展示', () => {
     mock.compare.mockReturnValue('missing');
     await render();
     expect(host.textContent).toContain('等待连接 ntfy');
-    expect(host.textContent).toContain('系统没有允许 App 显示通知');
+    expect(host.textContent).toContain('系统未允许 App 显示通知');
     expect(host.textContent).not.toContain('浏览器的站点设置');
     expect(host.textContent).not.toContain('已连接');
   });
@@ -75,7 +72,7 @@ describe('通知状态按实际通道展示', () => {
     mock.status.mockRejectedValueOnce(new Error('bridge unavailable'));
     await render();
     expect(host.textContent).toContain('暂时无法读取');
-    expect(host.textContent).not.toContain('没有登记');
+    expect(host.textContent).not.toContain('未登记');
     expect(host.textContent).not.toContain('已连接');
     await click('刷新');
     expect(host.textContent).toContain('已连接');
@@ -97,12 +94,12 @@ describe('通知状态按实际通道展示', () => {
     expect(host.textContent).toContain('浏览器支持');
     expect(host.textContent).toContain('Service Worker');
     expect(host.textContent).toContain('重置订阅');
-    expect(host.querySelector('.text-rose-600')).not.toBeNull();
+    expect(host.querySelector('.text-red-700')).not.toBeNull();
     expect(mock.status).not.toHaveBeenCalled();
   });
   it('补收为空不据此宣称推送连接正常', async () => {
-    mock.catchUp.mockResolvedValue({ written: 0, scanned: 0, stale: 0 });
-    await render(); await click('找回没收到的消息');
+    mock.catchUp.mockResolvedValue({ written: 0, scanned: 0 });
+    await render(); await click('找回未收到的消息');
     expect(addToast).toHaveBeenCalledWith('云端暂时没有可补收的消息。', 'info');
   });
 });

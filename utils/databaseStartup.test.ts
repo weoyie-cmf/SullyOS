@@ -7,7 +7,7 @@ vi.mock('../components/DatabaseGuard', () => ({ default: () => null }));
 vi.mock('react-dom/client', () => ({ default: { createRoot: () => ({ render: mocks.render }) } }));
 vi.mock('./db', () => ({ openDB: vi.fn() }));
 vi.mock('./userSpaceData', () => ({ restoreSpaceCatalog: mocks.restore }));
-vi.mock('./databaseHealth', () => ({ checkDatabaseReadable: mocks.check }));
+vi.mock('./databaseHealth', () => ({ checkDatabaseReadable: mocks.check, pendingDatabaseLoss: () => null }));
 vi.mock('./databaseOpenDiagnostics', () => ({ startDatabaseOpenDiagnostics: vi.fn(), recordDatabaseOpen: vi.fn(), releaseDatabaseDiagnosticPersistence: mocks.release }));
 vi.mock('./keepAlive', () => ({ KeepAlive: { init: mocks.register } }));
 vi.mock('./vrWorld/scheduler', () => ({ VRScheduler: { resume: mocks.scheduler } }));
@@ -23,8 +23,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Several promise hops sit between the readiness checks and the gated work.
-const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+// Several promise hops and the local document store's own open/read sit between the readiness checks and the gated work.
+const settle = () => new Promise(resolve => setTimeout(resolve, 100));
 
 /** The readiness promise handed to DatabaseGuard, wherever the guard sits in the startup tree. */
 function guardReadiness(): Promise<unknown> {

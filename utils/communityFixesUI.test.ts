@@ -10,7 +10,7 @@ import {AppID, type Message, type BankTransaction} from '../types';
 import {DB} from './db';
 import {makeWorkshopPreset} from './decorationWorkshop';
 import {shareOrDownloadFile} from './shareExport';
-import {saveLibraryDecoration} from './decorationLibrary';
+import {saveLibraryDecorationWithList} from './decorationLibrary';
 
 const os = vi.hoisted(() => ({theme:{},apiConfig:{},characters:[{id:'date-ui',name:'示例角色',avatar:''}],characterGroups:[],groups:[],activeCharacterId:'date-ui',setActiveCharacterId:vi.fn(),userProfile:{name:'我'},virtualTime:{hours:10,minutes:0},registerBackHandler:()=>()=>{},addToast:vi.fn(),updateCharacter:vi.fn(),updateUserProfile:vi.fn(),closeApp:vi.fn(),openApp:vi.fn(),consumeDateAutoStart:vi.fn(),suspendedDate:null,suspendDate:vi.fn(),takeSuspendedDate:()=>null}));
 vi.mock('../context/OSContext',()=>({useOS:()=>os}));
@@ -19,7 +19,7 @@ vi.mock('../components/date/DateSettings',()=>({default:()=>React.createElement(
 vi.mock('../components/date/story/StoryTheater',()=>({default:()=>null}));
 vi.mock('../components/share/BeautyPresetPreview',()=>({default:()=>null}));
 vi.mock('./shareExport',()=>({shareOrDownloadFile:vi.fn(async()=> 'downloaded')}));
-vi.mock('./decorationLibrary',async importOriginal=>({...await importOriginal<any>(),saveLibraryDecoration:vi.fn(async()=>{})}));
+vi.mock('./decorationLibrary',async importOriginal=>({...await importOriginal<any>(),saveLibraryDecorationWithList:vi.fn(async(preset:any)=>({item:{...preset,_libraryId:'saved'},list:[]}))}));
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 let host:HTMLDivElement, root:Root;
 beforeEach(()=>{host=document.createElement('div');document.body.append(host);root=createRoot(host);vi.clearAllMocks();});
@@ -90,11 +90,11 @@ it('ledger all-history and month views separate income and export their actual s
 });
 
 it('story maker edits CSS and keeps it when changing the base preset before saving',async()=>{
- await act(async()=>root.render(React.createElement(DecorationDraftEditor,{preset:makeWorkshopPreset('story'),origin:{kind:'self'} as any,theme:{} as any,sources:[],maker:'story',onOpenWorkshop:()=>{},onClose:()=>{},onSaved:()=>{}})));
+ await act(async()=>root.render(React.createElement(DecorationDraftEditor,{preset:makeWorkshopPreset('story'),origin:{kind:'self'} as any,theme:{} as any,sources:[],maker:'story',onClose:()=>{},onSaved:()=>{}})));
  const css='.meeting-reading { --meeting-paper: #ffeedd; }';
  await change(document.querySelector('textarea[aria-label="剧情界面 CSS"]')!,css);
  await change(document.querySelector('select')!,'night');
  expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe(css);
  await click('保存预设');
- expect(saveLibraryDecoration).toHaveBeenCalledWith(expect.objectContaining({parts:{story:{preset:'night',customCss:css}}}),expect.anything(),undefined,undefined);
+ expect(saveLibraryDecorationWithList).toHaveBeenCalledWith(expect.objectContaining({parts:{story:{preset:'night',customCss:css}}}),expect.anything(),undefined,undefined);
 });

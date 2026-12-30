@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { scanPlaintextSecrets, assessExport, confirmExportSafety } from './exportGuard';
 
 describe('scanPlaintextSecrets', () => {
@@ -83,16 +83,10 @@ describe('scanPlaintextSecrets', () => {
 describe('assessExport', () => {
   const dirty = { emotionConfig: { api: { apiKey: 'sk-AAAA1111BBBB2222CCCC' } } };
 
-  it('安全内容 → safe + 可分享文案', () => {
+  it('没有密钥 → safe，提示核对个人信息', () => {
     const a = assessExport({ name: 'x' });
     expect(a.level).toBe('safe');
-    expect(a.message).toBe('该导出内容安全，可以用于分享');
-  });
-
-  it('备份含密钥（预期内）→ contains-secret + 别发给任何人', () => {
-    const a = assessExport(dirty, { expectSecrets: true });
-    expect(a.level).toBe('contains-secret');
-    expect(a.message).toBe('该导出数据包含了明文密钥，请不要发送给任何人');
+    expect(a.message).toBe('未检出 API 密钥。分享前请确认内容不含个人信息');
   });
 
   it('分享类竟含密钥（不该出现）→ unexpected-secret + 截图发作者', () => {
@@ -109,13 +103,14 @@ describe('confirmExportSafety', () => {
     expect(ok).toBe(true);
   });
 
-  it('检出密钥时把提示交给 confirmImpl，返回其结果', async () => {
-    let seen = '';
-    const ok = await confirmExportSafety(
-      { api: { apiKey: 'sk-AAAA1111BBBB2222CCCC' } },
-      { confirmImpl: (a) => { seen = a.message; return false; } },
-    );
-    expect(ok).toBe(false);
-    expect(seen).toContain('请截图并发送给作者');
+  it('检出密钥时用确认框给出提示，返回用户的选择', async () => {
+    const confirm = vi.fn((_message: string) => false);
+    vi.stubGlobal('window', { confirm });
+    try {
+      expect(await confirmExportSafety({ api: { apiKey: 'sk-AAAA1111BBBB2222CCCC' } })).toBe(false);
+      expect(confirm.mock.calls[0][0]).toContain('请截图并发送给作者');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

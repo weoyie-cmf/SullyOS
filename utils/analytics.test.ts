@@ -15,6 +15,44 @@ const WEBSITE_ID = '00000000-0000-0000-0000-000000000000';
 const NOTICE_KEY = 'sullyos_notice_analytics_v1';
 const DISCLAIMER_KEY = 'sullyos_disclaimer_accepted';
 
+describe('圣诞特别时光的统计边界', () => {
+    const read = (file: string) => readFileSync(path.resolve(__dirname, '../components/events/christmas', file), 'utf8');
+    const calls = (file: string) => (read(file).match(/trackEvent\([^)]*\)/g) ?? []).map(call => call.replace(/\s/g, '')).sort();
+    const actions = ['停止圣诞约会生成', '完成圣诞约会', '圣诞约会带回私聊', '导出圣诞约会记录']
+        .map(name => "trackEvent('" + name + "')");
+
+    it('第五分钟仅以角色生成出发，暂离、返回、失败和重试只计次数，私人回答、画作和接话不进统计', () => {
+        expect(calls('fifth/FifthSession.tsx')).toEqual([
+            "trackEvent('进入圣诞约会',{模式:'角色生成',进度:saved?'继续':'新局'})",
+            "trackEvent('暂离圣诞约会')", "trackEvent('返回圣诞约会')",
+            "trackEvent('圣诞约会生成失败')", "trackEvent('重试圣诞约会生成')",
+            "trackEvent('删除圣诞约会记录')", ...actions,
+        ].sort());
+        for (const file of ['Finale.tsx', 'Duet.tsx', 'Shops.tsx', 'StageShops.tsx', 'CompanyScene.tsx', 'MarketCompany.tsx', 'Bazaar.tsx', 'keepsakes.ts']) {
+            expect(read('fifth/' + file)).not.toContain('trackEvent');
+        }
+    });
+
+    it('旧约会不附带路线、礼物、选项或结局', () => {
+        const legacyActions = [...actions, "trackEvent('圣诞约会生成回落')"];
+        expect(calls('window/WindowSession.tsx')).toEqual([
+            "trackEvent('进入圣诞约会',{模式:asModel?'角色生成':'离线约会',进度:saved?'继续':'新局'})",
+            "trackEvent('删除圣诞约会记录')", ...legacyActions,
+        ].sort());
+        expect(calls('ChristmasDateSession.tsx')).toEqual([
+            "trackEvent('进入圣诞约会',{模式:online?'角色生成':'离线约会',进度:held?'继续':'新局'})", ...legacyActions,
+        ].sort());
+    });
+
+    it('守夜只报两种回放入口和明信片导出，不上传祈愿正文、笔迹或回音', () => {
+        expect(calls('ChristmasVigilEvent.tsx')).toEqual([
+            "trackEvent('进入圣诞特别活动',{模式:'重看记录'})",
+            "trackEvent('进入圣诞特别活动',{模式:'直达守夜窗'})",
+            "trackEvent('导出圣诞守夜霜窗明信片')",
+        ].sort());
+    });
+});
+
 it('Live2D 校准只统计进入、实际保存和固定的识别结果', () => {
     const panel = readFileSync(path.resolve(__dirname, '../components/call/Live2DTouchCalibration.tsx'), 'utf8');
     expect(panel.match(/trackEvent\([^)]*\)/g)?.sort()).toEqual([
@@ -79,14 +117,11 @@ const SCALE = {
     memoryCount: 1,
     maxMemoryCount: 1,
     maxMessageCount: 1,
-    yearReview: {
-        totalMessages: 1, groupMessages: 1, dateMessages: 1, calls: 1, palaceMemories: 1,
-        diaries: 1, galleryImages: 1, emojis: 1, bankTransactions: 1, songs: 1,
-    },
     storageBytes: 0,
     storageQuotaBytes: 1024 * 1024 * 1024,
     persistedStorage: false,
     standalone: false,
+    browserEngine: 'Safari 18',
 };
 
 interface FakeScript {
@@ -203,9 +238,8 @@ it('keeps diary and contract activity off the shared canary Umami site', async (
     try {
         installFakeDom({withUmami:true});
         const analytics = await loadModule(true, 'contracts');
-        analytics.trackDiaryEvent('记录生活条目', {module:'period'});
+        analytics.trackDiaryEvent('记录生活条目', {module:'diet'});
         analytics.trackDiaryEvent('编辑生活条目', {action:'split',outcome:'success'});
-        analytics.trackDiaryEvent('保存药盒计划', {action:'update',outcome:'success'});
         analytics.trackDiaryEvent('维护固定运动项目', {action:'delete',outcome:'success'});
         analytics.trackDiaryEvent('运动打卡结果', {mode:'plan',outcome:'write_failed'});
         analytics.trackDiaryEvent('打开时光契约');
@@ -590,64 +624,17 @@ describe('规模档位', () => {
             memoryCount: 412,
             maxMemoryCount: 388,
             maxMessageCount: 6431,
-            yearReview: {
-                totalMessages: 73_519, groupMessages: 8_642, dateMessages: 3_917, calls: 37, palaceMemories: 1_337,
-                diaries: 13, galleryImages: 268, emojis: 743, bankTransactions: 86, songs: 4,
-            },
             storageBytes: 137_428_992,
             storageQuotaBytes: 2_147_483_648,
             persistedStorage: true,
             standalone: true,
+            browserEngine: 'Safari 18',
         });
 
         const payload = JSON.stringify(tracked[0][1]);
-        for (const raw of ['412', '388', '6431', '73519', '8642', '3917', '37', '1337', '13', '268', '743', '86', '137428992', '2147483648']) {
+        for (const raw of ['412', '388', '6431', '137428992', '2147483648']) {
             expect(payload).not.toContain(raw);
         }
-        expect(tracked[0][1]).toMatchObject({
-            总消息条数: '50001-100000',
-            群聊消息条数: '5001-10000',
-            见面消息条数: '2001-5000',
-            记忆条数细档: '201-500',
-            记忆宫殿条数: '1001-2000',
-            角色数细档: '6-10',
-            通话次数: '21-50',
-            日记篇数: '11-20',
-            相册张数: '201-500',
-            表情包数: '501-1000',
-            记账笔数: '51-100',
-            写歌数: '3-5',
-        });
-    });
-
-    it('年终细档的边界：下界-上界，超过最后一个边界归进「N+」', async () => {
-        const a = await loadModule(true);
-        const msg = (n: number) => a.bucketFineCount(n, a.YEAR_REVIEW_MESSAGE_EDGES);
-        expect(msg(0)).toBe('0');
-        expect(msg(1)).toBe('1-100');
-        expect(msg(100)).toBe('1-100');
-        expect(msg(101)).toBe('101-200');
-        expect(msg(10000)).toBe('5001-10000');
-        expect(msg(10001)).toBe('10001-20000');
-        expect(msg(500000)).toBe('200001-500000');
-        expect(msg(500001)).toBe('500000+');
-        const mem = (n: number) => a.bucketFineCount(n, a.YEAR_REVIEW_MEMORY_EDGES);
-        expect(mem(20)).toBe('1-20');
-        expect(mem(21)).toBe('21-50');
-        expect(mem(5001)).toBe('5000+');
-        const small = (n: number) => a.bucketFineCount(n, a.YEAR_REVIEW_SMALL_EDGES);
-        expect(small(1)).toBe('1');
-        expect(small(2)).toBe('2');
-        expect(small(3)).toBe('3-5');
-    });
-
-    it('行数数不出来时细档缺席，不填 0', async () => {
-        installFakeDom({ withUmami: true });
-        const a = await loadModule(true);
-        a.trackDataScaleOnce({ ...SCALE, yearReview: { ...SCALE.yearReview, totalMessages: null, calls: null } });
-        expect(tracked[0][1]).not.toHaveProperty('总消息条数');
-        expect(tracked[0][1]).not.toHaveProperty('通话次数');
-        expect(tracked[0][1]).toHaveProperty('日记篇数', '1');
     });
 
     it('持久化许可只报「已获得 / 未获得」两个写死的值', async () => {
@@ -696,6 +683,20 @@ describe('规模档位', () => {
         const a = await loadModule(true);
         a.trackDataScaleOnce({ ...SCALE, standalone: false });
         expect((tracked[0][1] as any)['全屏运行']).toBe('否');
+    });
+
+    it('带上构建日期，只到天', async () => {
+        installFakeDom({ withUmami: true });
+        const a = await loadModule(true);
+        a.trackDataScaleOnce({ ...SCALE });
+        expect((tracked[0][1] as any)['构建日期']).toBe('1970-01-01');
+    });
+
+    it('带上浏览器内核的版本档位', async () => {
+        installFakeDom({ withUmami: true });
+        const a = await loadModule(true);
+        a.trackDataScaleOnce({ ...SCALE, browserEngine: 'Chromium 92-97' });
+        expect((tracked[0][1] as any)['浏览器内核']).toBe('Chromium 92-97');
     });
 
     it('节流标记不落 localStorage —— 统计不给自己记账', async () => {
@@ -1250,6 +1251,95 @@ describe('非官方安装包', () => {
 });
 
 /**
+ * 求助卡片的次数是唯一不受开关和告知弹窗控制的一项（docs/analytics.md「求助卡片」）。
+ * 这一组走真实的地区与正式包判断，钉住：只有它能出去，别的事件一个都带不出去。
+ */
+describe('求助卡片计数', () => {
+    const app = { storeFresh: true, store: 'USA', system: 'US' };
+    async function setup(opts: { platform?: 'ios' | 'android' | null; release?: boolean; configured?: boolean; prepare?: () => void } = {}) {
+        native.platform = opts.platform === undefined ? 'ios' : opts.platform;
+        installFakeDom({ hostname: 'localhost' });
+        define('fetch', async (url: string, init: any) => {
+            sent.push({ url, init, body: JSON.parse(init.body) });
+            return { ok: true, status: 200, json: async () => ({ cache: 'cache-token' }) };
+        });
+        opts.prepare?.();
+        vi.doMock('./iosAppIdentity', () => ({ getIosReleaseStatus: async () => ({ release: opts.release ?? true }) }));
+        const a = await loadModule(opts.configured ?? true);
+        const { countSelfHarmCard } = await import('./selfHarmNoticeCount');
+        a.initAnalytics();
+        await a.whenAnalyticsNoticeResolved();
+        return { a, countSelfHarmCard };
+    }
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });
+    afterEach(() => { vi.doUnmock('./iosAppIdentity'); warn.mockRestore(); });
+
+    const off = () => { localStorage.setItem(NOTICE_KEY, 'done'); localStorage.setItem('os_analytics', '{"enabled":false}'); };
+    it.each([['开关关着', off], ['告知弹窗还没点', () => {}]])('%s：只发出这一条，前后的其他事件都不发', async (_, prepare) => {
+        const { a, countSelfHarmCard } = await setup({ prepare });
+        const before = JSON.stringify(localStorage);
+        a.trackEvent('打开见面');
+        await countSelfHarmCard(app);
+        a.trackEvent('打开记忆宫殿');
+        await settle();
+        expect(sent.map(r => r.body.payload.name)).toEqual(['显示求助卡片']);
+        expect(JSON.stringify(localStorage)).toBe(before);
+    });
+
+    it('请求里只有固定字段：不带属性、会话令牌、屏幕、语言、标题和版本号', async () => {
+        const { a, countSelfHarmCard } = await setup({ prepare: () => localStorage.setItem(NOTICE_KEY, 'done') });
+        await settle();
+        a.trackEvent('打开见面');
+        await countSelfHarmCard(app);
+        const request = sent[sent.length - 1];
+        expect(request.url).toBe(SEND_URL);
+        expect(request.init.credentials).toBe('omit');
+        expect(request.init.headers).toEqual({ 'Content-Type': 'application/json' });
+        expect(request.body).toEqual({
+            type: 'event',
+            payload: { website: WEBSITE_ID, hostname: 'sullyos-ios', url: '/', name: '显示求助卡片', id: 'crisis-card-count' },
+        });
+        // 参与统计时也只报一次，会话令牌不受影响
+        expect(sent.filter(r => r.body.payload.name === '显示求助卡片')).toHaveLength(1);
+        a.trackEvent('打开记忆宫殿');
+        expect(sent[sent.length - 1].init.headers['x-umami-cache']).toBe('cache-token');
+    });
+
+    it.each([
+        ['TestFlight 或开发包', { release: false }, app],
+        ['非美国区', {}, { ...app, store: 'JPN' }],
+        ['没配统计地址的构建', { configured: false }, app],
+        ['网页版', { platform: null }, app],
+        ['安卓包', { platform: 'android' as const }, app],
+    ])('%s：不发', async (_, opts, regions) => {
+        const { countSelfHarmCard } = await setup({ ...opts, prepare: off });
+        await countSelfHarmCard(regions);
+        expect(sent).toHaveLength(0);
+    });
+
+    it('不是官方包：不发，原因进日志', async () => {
+        deployment.source = 'unofficial';
+        const { countSelfHarmCard } = await setup();
+        await countSelfHarmCard(app);
+        expect(sent).toHaveLength(0);
+        expect(warn).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ['断网', () => Promise.reject(new TypeError('Failed to fetch'))],
+        ['服务器报错', async () => ({ ok: false, status: 500 })],
+    ])('%s：不抛错、不重试，原因进日志', async (_, reply) => {
+        const { countSelfHarmCard } = await setup({ prepare: off });
+        const request = vi.fn(reply);
+        define('fetch', request);
+        await countSelfHarmCard(app);
+        expect(request).toHaveBeenCalledOnce();
+        expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(Error));
+    });
+});
+
+/**
  * 首次告知弹窗：需要看到弹窗的人，点掉之前一条都不能发。
  * 需要看的是新安装（所有平台）和原生安装包的老用户；一直在用网页版的老用户不弹。
  */
@@ -1404,15 +1494,17 @@ describe('首次告知弹窗', () => {
         expect(source).not.toMatch(/from ['"][^'"]*analytics['"]/);
     });
 
-    it('告知状态是设备状态：各用户空间共用、不进备份、不随迁入独立用户', async () => {
+    it('开关和告知状态都是设备状态：各用户空间共用、不进备份、不随迁入独立用户', async () => {
         const a = await loadModule(true);
         const { isSharedSpaceKey } = await import('./userSpaces');
         const { privateLocalExcluded } = await import('./userSpaceBackup');
         const { canMigrateLocalKey } = await import('./independentUserRemap');
         expect(a.ANALYTICS_NOTICE_KEY).toBe(NOTICE_KEY);
-        expect(isSharedSpaceKey(NOTICE_KEY)).toBe(true);
-        expect(privateLocalExcluded(NOTICE_KEY)).toBe(true);
-        expect(canMigrateLocalKey(NOTICE_KEY)).toBe(false);
+        for (const key of [NOTICE_KEY, 'os_analytics']) {
+            expect(isSharedSpaceKey(key)).toBe(true);
+            expect(privateLocalExcluded(key)).toBe(true);
+            expect(canMigrateLocalKey(key)).toBe(false);
+        }
     });
 });
 
@@ -1434,4 +1526,13 @@ it('存钱罐的开店和小票结局只报告固定原因', () => {
         for (const call of calls) expect(call.replace(/'[^']*'/g,'').replace(/结果|recorded/g,'')).toMatch(/^[{}?:,\s]*$/);
         expect(calls.flatMap(call=>[...call.matchAll(/'([^']*)'/g)].map(m=>m[1])).sort()).toEqual([...values].sort());
     }
+});
+
+it('服药不进使用统计：打卡、药盒计划、用药提醒都不发事件', () => {
+    const panel = readFileSync(path.resolve(__dirname, '../components/lifeRecord/LifeRecordPanel.tsx'), 'utf8');
+    const reminder = readFileSync(path.resolve(__dirname, '../components/lifeRecord/LifeReminderField.tsx'), 'utf8');
+    expect(panel).toContain("if (module !== 'med') trackDiaryEvent('记录生活条目', { module });");
+    expect(panel).not.toContain('保存药盒计划');
+    expect(reminder).toContain("if (type !== 'med') trackDiaryEvent('设置生活提醒'");
+    expect(panel + reminder).not.toMatch(/track\w*\([^)]*['"]med['"]/);
 });

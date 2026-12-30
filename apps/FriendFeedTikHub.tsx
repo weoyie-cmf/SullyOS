@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {CaretDown} from '@phosphor-icons/react';
 import {readTikHubKey, saveTikHubKey} from '../utils/tikhub';
 import {sourceLabel, type FriendFeedSource} from '../utils/friendFeedSource';
+import { IS_PACKAGED_APP } from '../utils/iosPackage';
 
 export function FriendFeedTikHubSettings() {
     const [hasKey, setHasKey] = useState(() => !!readTikHubKey()), [status, setStatus] = useState('');
@@ -15,7 +16,7 @@ export function FriendFeedTikHubSettings() {
                 <button type="button" className="ff-setting-button ff-setting-secondary" onClick={() => {
                     setConfirmingClear(false);
                     try {saveTikHubKey(''); setHasKey(false); setStatus('已移除本机旧 Key');}
-                    catch {setStatus('移除失败，请检查浏览器存储权限');}
+                    catch {setStatus(IS_PACKAGED_APP ? '移除失败，请检查设备剩余空间' : '移除失败，请检查浏览器存储权限');}
                 }}>确认移除旧 Key</button>
                 <button type="button" className="ff-setting-link" onClick={() => setConfirmingClear(false)}>取消</button>
             </div>
@@ -34,9 +35,4 @@ export function FriendFeedSourceQuote({source}: {source: FriendFeedSource}) {
         {source.truncated && <small>正文为摘录，完整内容请查看原文。</small>}
         <a href={source.url} target="_blank" rel="noopener noreferrer">查看原文 ↗</a>
     </aside>;
-}
-
-export function FriendFeedImport({onCancel}: {circleId: string; onDone: () => void; onCancel: () => void}) {
-    return <div className="friend-feed-import"><h2>现实帖子接入调整中</h2>
-        <p>TikHub 付费接入已停用。已导入的帖子仍然保留。</p><button type="button" onClick={onCancel}>返回</button></div>;
 }

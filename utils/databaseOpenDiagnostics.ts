@@ -1,4 +1,6 @@
 import { BUILD_LABEL } from './buildInfo';
+import { storageKeys } from './storageKeyList';
+import { HOST } from './platformWording';
 
 const LEGACY_KEY = 'sully_db_open_diagnostics_v1';
 const PREFIX = 'sully_db_open_diagnostics_v2_';
@@ -62,12 +64,7 @@ function savedEntries(key: string): Entry[] {
   } catch { return []; }
 }
 function sessionKeys(): string[] {
-  const keys: string[] = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (key?.startsWith(PREFIX)) keys.push(key);
-  }
-  return keys;
+  return storageKeys(localStorage).filter(key => key?.startsWith(PREFIX));
 }
 
 /** Called at idle / pagehide, never awaited by database opening or rendering. */
@@ -186,6 +183,6 @@ export function databaseOpenDiagnostic(): string {
 export function databaseDiagnosticReport(failure?: { name: string; message: string }): string {
   return ['SullyOS 本地数据库诊断', `构建：${BUILD_LABEL}`, `构建 ID：${buildId}`, `本次页面：${session}（${mode()}）`,
     typeof location !== 'undefined' && `页面：${location.origin}${location.pathname}`,
-    typeof navigator !== 'undefined' && `浏览器：${navigator.userAgent}`,
+    typeof navigator !== 'undefined' && `${HOST}：${navigator.userAgent}`,
     failure && `错误：${failure.name}: ${failure.message}`, databaseOpenDiagnostic()].filter(Boolean).join('\n');
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import JSZip from 'jszip';
 import { BlobReader, BlobWriter, ZipReader, ZipWriter, TextReader, TextWriter } from '@zip.js/zip.js';
 import { openBackupZip, createSurrogatePairRepair } from './backupZipReader';
@@ -211,8 +213,7 @@ describe('openBackupZip 读 JSZip 写出的包', () => {
             expect(JSON.parse(await reader.file('data.json')!.async('string'))).toEqual({ name: '小明', text: '你好，世界' });
             expect(await reader.file('assets/头像 1.png')!.async('uint8array')).toEqual(png);
             expect(await reader.file('assets/头像 1.png')!.async('base64')).toBe(Buffer.from(png).toString('base64'));
-            const asBlob = await reader.file('assets/表情包/开心.webp')!.async('blob');
-            expect(new Uint8Array(await asBlob.arrayBuffer())).toEqual(png);
+            expect(await reader.file('assets/表情包/开心.webp')!.async('uint8array')).toEqual(png);
             expect(reader.file('assets/头像 1.png')!.uncompressedSize).toBe(png.byteLength);
 
             // 目录项在 files 里、dir 为 true，file() 对它返回 null；遍历写法和 JSZip 的 zip.files 一样。
@@ -367,7 +368,7 @@ describe('openBackupZip 错误分类', () => {
         const error = new RangeError('Array buffer allocation failed');
         const entry = await openFailing(error);
         await expect(entry.async('string')).rejects.toBe(error);
-        await expect(entry.async('blob')).rejects.toBe(error);
+        await expect(entry.async('uint8array')).rejects.toBe(error);
     });
 });
 
@@ -425,4 +426,33 @@ describe('JSZip 浏览器写法里跨 16K 块的 emoji', () => {
         const at = enc('中').length;
         expect(run([input.slice(0, at + 1), input.slice(at + 1, at + 2), input.slice(at + 2)])).toBe(expected);
     });
+});
+
+it('读完的条目不把整块内容留在内存里，不压缩的条目一次读完', async () => {
+    setFlagsFromString('--expose_gc');
+    const collect = runInNewContext('gc') as () => void;
+    const size = 200_000, writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    for (let i = 0; i < 6; i++) await writer.add(`spaces/default/data.${i}`, new BlobReader(new Blob([randomBytes(size)])), { level: i % 2 ? 6 : 0 });
+    const reader = await openBackupZip(await writer.close());
+    const windows: WeakRef<ArrayBuffer>[] = [];
+    let reads = 0;
+    const read = Blob.prototype.arrayBuffer;
+    // 不用 vi.spyOn：它会留着每次的返回值
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+        reads++;
+        const bytes = await read.call(this);
+        if (bytes.byteLength >= size) windows.push(new WeakRef(bytes));
+        return bytes;
+    };
+    try {
+        for (let i = 0; i < 6; i++) expect((await reader.file(`spaces/default/data.${i}`)!.async('uint8array')).byteLength).toBe(size);
+        expect(windows).toHaveLength(6);
+        expect(reads).toBe(6);
+        await new Promise(resolve => setImmediate(resolve));
+        collect();
+        expect(windows.filter(window => window.deref()).length).toBeLessThanOrEqual(1);
+    } finally {
+        Blob.prototype.arrayBuffer = read;
+        await reader.close();
+    }
 });

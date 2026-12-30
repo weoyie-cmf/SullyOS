@@ -80,7 +80,6 @@ async function submit(request: Request, env: Env, author: string, id?: string, t
   catch (error) { return fail(400, (error as Error).message); }
   let catalogCover='';
   if(metadata.allowPublicListing){
-    if(!env.CATALOG)fail(503,'装扮库正在准备中，请稍后公开投稿，或取消公开展示后使用分享码');
     try { catalogCover=validateCatalogCover(body.catalogCover); } catch(error){fail(400,(error as Error).message);}
   }
   const content = JSON.stringify(pack.data);
@@ -148,7 +147,7 @@ async function withdraw(request: Request, env: Env, id: string, author: string) 
       AND latest_revision=? AND EXISTS(SELECT 1 FROM revisions WHERE id=? AND status='withdrawn')`)
       .bind(now(), id, author, revision, revision, revision),
   ]);
-  if (!results[0].meta.changes) fail(409, '这份提交已处理或状态已变化，请刷新后确认');
+  if (!results[0].meta.changes) fail(409, '该提交已处理或状态已变化，请刷新后确认');
   // Keep latest_revision for author history and source binding. The published
   // revision, share code and public catalog are deliberately unchanged.
   return json({ withdrawn: true, revision });
@@ -309,7 +308,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       WHERE s.id=? AND s.author_code=? AND s.deleted_at IS NULL AND r.status='approved'`).bind(termsMatch[1],who.code).first();
     if(!row)fail(404,'没有可修改协议的已发布作品');
     if(row.pending_revision||body.expectedRevision!==row.latest_revision)fail(409,'作品状态已变化或正在审核，请刷新后重试');
-    if(!isRecord(body.terms)||Object.keys(body.terms).some(key=>!['allowRemix','allowRedistribute','bugFeedback','message'].includes(key)))fail(400,'只能修改二改、传播及反馈约定，公开展示请另行提交');
+    if(!isRecord(body.terms)||Object.keys(body.terms).some(key=>!['allowRemix','allowRedistribute','bugFeedback','message'].includes(key)))fail(400,'仅可修改二改、传播及反馈约定，公开展示请另行提交');
     let metadata;
     try{metadata=validateBeautyMetadata({...JSON.parse(row.metadata),...body.terms,...(row.catalog_hidden?{allowPublicListing:false}:{})});}catch(e){fail(400,(e as Error).message);}
     if(JSON.stringify(metadata)===JSON.stringify(validateBeautyMetadata(JSON.parse(row.metadata))))return json({id:termsMatch[1],revision:row.latest_revision,unchanged:true});
@@ -350,7 +349,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (existing) return json({ id: existing.id, received: true });
     const work = await env.DB.prepare(`SELECT s.id,r.metadata FROM submissions s JOIN revisions r ON r.submission_id=s.id
       WHERE s.share_code=? AND s.deleted_at IS NULL AND s.published_revision IS NOT NULL AND r.id=? AND r.status='approved'`).bind(body.code, body.revision).first();
-    if (!work) fail(404, '这份美化已停止分享，暂不能代收 Repo');
+    if (!work) fail(404, '该美化已停止分享，暂时无法代收 Repo');
     await limit(env, `repo-ip:${ip}`, 5, 86400_000);
     await limit(env, `repo-device:${await sha256(env.AUTH_PEPPER + body.deviceId)}`, 3, 86400_000);
     await limit(env, 'repo-global', 1000, 86400_000);
@@ -396,7 +395,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!updated.meta.changes) {
         const row = await env.DB.prepare('SELECT inbox_delivered_at FROM beauty_repos WHERE id=?').bind(repoStatus[1]).first();
         if (!row) fail(404, 'Repo 不存在');
-        if (!row.inbox_delivered_at) fail(409, '请先将这份 Repo 恢复为待审核，再投递');
+        if (!row.inbox_delivered_at) fail(409, '请先将该 Repo 恢复为待审核，再投递');
       }
       return json({ ok: true });
     }
@@ -425,7 +424,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         .bind(now(), body.decision, body.decision, revision, body.decision, code, revision, revision, body.decision),
       dirtyCatalog(env),
     ]));
-    if (!results[0].meta.changes) fail(409, '这份提交已处理或被删除，请刷新列表');
+    if (!results[0].meta.changes) fail(409, '该提交已处理或被删除，请刷新列表');
     return json({ ok: true });
   }
   const adminDelete = path.match(/^\/api\/admin\/submissions\/([a-f0-9]{32})$/);
@@ -473,8 +472,7 @@ export default {
     headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     return new Response(response.body, { status: response.status, headers });
   },
-  async scheduled(event: {cron?:string}, env: Env) {
-    if(event.cron==='17 19 * * *')await cleanup(env);
-
+  async scheduled(_event: unknown, env: Env) {
+    await cleanup(env);
   },
 };

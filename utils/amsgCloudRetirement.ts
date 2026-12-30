@@ -2,18 +2,19 @@ import { ActiveMsgClient } from './activeMsgClient';
 import { ActiveMsgStore } from './activeMsgStore';
 import { CloudDataError, describeCloudOperation, type CloudCleanupPlan, type CloudCleanupOperation } from './amsgCloudData';
 import { isAmsg2GloballyEnabled, isAmsg2WorkerActive } from './amsgGlobalGate';
+import { IS_PACKAGED_APP } from './iosPackage';
 
 type Connection = { workerUrl: string; userId: string };
 type Character = { id: string; name: string };
 type Attempt = { character: Character; plan: CloudCleanupPlan | null; idempotencyKey: string; ownerGeneration?: number };
 export type CloudRetirementResult =
   | { status: 'skipped' | 'unsupported' }
-  | { status: 'accepted'; operationId: string; completed: boolean }
+  | { status: 'accepted'; completed: boolean }
   | { status: 'failed'; detail: string };
 const keyFor = (connection: Connection) => `amsg2_cloud_retirements:${JSON.stringify([connection.workerUrl.trim().replace(/\/+$/, ''), connection.userId])}`;
 function readAttempts(connection: Connection): Attempt[] {
   const value = JSON.parse(localStorage.getItem(keyFor(connection)) || '[]');
-  if (!Array.isArray(value)) throw new Error('本机清理请求记录损坏，请先检查浏览器存储。');
+  if (!Array.isArray(value)) throw new Error(`本机清理请求记录损坏，请先检查${IS_PACKAGED_APP ? '设备剩余空间' : '浏览器存储'}。`);
   return value;
 }
 export function pendingCloudRetirements(connection: Connection): Character[] {
@@ -67,7 +68,7 @@ export async function retireCloudCharacter(character: Character, expectedConnect
       const history = await session.listOperations();
       const previous = history.operations.find(item => item.planId === attempt!.plan!.id);
       if (previous) {
-        if (previous.status === 'pending' || previous.status === 'running') throw new Error('上次请求已在云端留下记录，清理仍待确认，请到云端数据管理查看。');
+        if (previous.status === 'pending' || previous.status === 'running') throw new Error('上次请求已在云端留下记录，清理仍待确认，请前往云端数据管理查看。');
         operation = previous;
       }
       else {
@@ -96,7 +97,7 @@ export async function retireCloudCharacter(character: Character, expectedConnect
       }
     }
     saveAttempt(connection, character.id);
-    return { status: 'accepted', operationId: operation.id, completed: describeCloudOperation(operation).complete };
+    return { status: 'accepted', completed: describeCloudOperation(operation).complete };
   } catch (failure) {
     if (failure instanceof CloudDataError && failure.code === 'CLOUD_DATA_UNSUPPORTED') return { status: 'unsupported' };
     return { status: 'failed', detail: failure instanceof Error ? failure.message : String(failure) };

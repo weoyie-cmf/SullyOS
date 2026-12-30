@@ -1,10 +1,14 @@
 import { expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
-import { openLegacyBackup, pendingBackupField, writeV2Backup } from './backupFormat';
+import { openLegacyBackup, pendingBackupField } from './backupFormat';
 import { openDB, DB } from './db';
-import { isPlainBackupMessage, openLegacyMessageRows, prepareMessageBatches } from './backupMessageRows';
+import { openLegacyMessageRows, prepareMessageBatches } from './backupMessageRows';
 import { PAGE_BYTE_BUDGET } from './backupPageReader';
 import { restoreAssetFilesInPlace } from './backupBlobs';
+import { writeV2Backup } from '../test/fixtures/legacyBackupWriter';
+import { exportUserSpaces, importUserSpaces } from './userSpaceBackup';
+import { getXhsCardDisplay } from './xhsCardDisplay';
+import { retrySharedXhsNote } from './sendSharedXhsNote';
 
 it('rewrites only changed numeric message IDs after expanding old image references', async () => {
     const expected = [
@@ -102,14 +106,46 @@ it('gives an oversized restored photo its own write and releases processed input
     expect(hydrate).toHaveBeenCalledTimes(1);
 });
 
-it('keeps format-sensitive strings, nested media, snapshot expiry and binary fields on the existing media path', () => {
-    expect(isPlainBackupMessage({content:'ordinary', metadata:{ read:true }}, false)).toBe(true);
-    expect(isPlainBackupMessage({content:'blobref:img_1'}, false)).toBe(true);
-    expect(isPlainBackupMessage({content:'blobref:img_1'}, true)).toBe(false);
-    expect(isPlainBackupMessage({metadata:{cameraSnapshotRef:null}}, true)).toBe(false);
-    expect(isPlainBackupMessage({metadata:{nested:{a:'data:image/png;base64,A'}}}, false)).toBe(false);
-    expect(isPlainBackupMessage({content:'{"card":"value"}'}, false, true)).toBe(false);
-    expect(isPlainBackupMessage({content:'some blobref:img_1'}, false, true)).toBe(false);
-    expect(isPlainBackupMessage({assetId:'shared'}, false, true)).toBe(false);
-    expect(isPlainBackupMessage({attachment:new Uint8Array(4)}, false, true)).toBe(false);
+it.each(['text_only', 'full'] as const)('%s 备份恢复后，小红书分享仍区分未知赞数、真实零赞和旧卡', async mode => {
+    const charId = 'xhs-backup';
+    const noteId = 'a'.repeat(24);
+    const originalShareUrl = `https://www.xiaohongshu.com/explore/${noteId}`;
+    const originalShareText = `今天想聊这篇 ${originalShareUrl}`;
+    const notes = [
+        { title: '旧基础卡', likes: 0 },
+        { title: '旧完整卡', desc: '笔记正文', likes: 77 },
+        { title: '详情未读到', likes: 0, likesKnown: false, detailStatus: 'unavailable' },
+        { title: '仅分享链接', likes: 0, likesKnown: false, detailStatus: 'not_requested' },
+        { title: '确实零赞', desc: '笔记正文', likes: 0, likesKnown: true, detailStatus: 'loaded' },
+    ];
+    const ids = [];
+    for (const note of notes) {
+        ids.push(await DB.saveMessage({
+            charId, role: 'user', type: 'xhs_card', content: note.title,
+            metadata: { originalShareUrl, originalShareText, xhsNote: { noteId, ...note } },
+        }));
+    }
+    const before = await DB.getMessagesByIds(ids);
+    const zip = await JSZip.loadAsync(await (await exportUserSpaces(mode, 'current')).arrayBuffer());
+    await DB.clearMessages(charId);
+    expect(await DB.getMessagesByIds(ids)).toEqual([]);
+    await importUserSpaces(zip);
+
+    const restored = await DB.getMessagesByIds(ids);
+    expect(restored).toEqual(before);
+    expect(restored.map(row => getXhsCardDisplay(row.metadata!.xhsNote, true).likes))
+        .toEqual([undefined, 77, undefined, undefined, 0]);
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+        data: { note: { desc: '恢复后补回的正文' } },
+    }));
+    try {
+        const result = await retrySharedXhsNote(restored[2], 'https://bridge.test/api');
+        expect(result?.message).toMatchObject({
+            id: restored[2].id, timestamp: restored[2].timestamp,
+            metadata: { originalShareText, originalShareUrl, xhsNote: { detailStatus: 'loaded', desc: '恢复后补回的正文' } },
+        });
+        expect((await DB.getMessagesByIds(ids)).map(row => row.id)).toEqual(ids);
+    } finally {
+        fetch.mockRestore();
+    }
 });

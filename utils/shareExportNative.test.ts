@@ -17,13 +17,19 @@ beforeEach(() => {
     mocks.share.mockResolvedValue({});
     vi.stubGlobal('navigator', {});
     vi.stubGlobal('FileReader', class {
-        result = ''; onloadend?: () => void;
-        readAsDataURL(blob: Blob) { void blob.arrayBuffer().then(data => { this.result = `data:${blob.type};base64,${Buffer.from(data).toString('base64')}`; this.onloadend?.(); }); }
+        result = ''; onload?: () => void; onloadend?: () => void;
+        readAsDataURL(blob: Blob) { void blob.arrayBuffer().then(data => { this.result = `data:${blob.type};base64,${Buffer.from(data).toString('base64')}`; this.onload?.(); this.onloadend?.(); }); }
     });
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('native binary share files', () => {
+    it('文本分享文件里内嵌的照片不带拍摄信息', async () => {
+        const image = (bytes: string) => `data:image/jpeg;base64,${btoa(bytes)}`;
+        await shareOrDownloadFile({ content: JSON.stringify({ avatar: image('\xff\xd8\xff\xe1\0\x05GPS\xff\xd9') }), fileName: 'card.json' });
+        expect(JSON.parse(mocks.write.mock.calls[0][0].data)).toEqual({ avatar: image('\xff\xd8\xff\xd9') });
+    });
+
     const restored = { pluginId: 'Share', methodName: 'share', success: true };
 
     it('recovers a confirmed system backup after Android recreates the WebView, exactly once', async () => {
@@ -119,5 +125,15 @@ describe('native binary share files', () => {
         mocks.write.mockRejectedValue(new Error('disk full'));
         await expect(shareOrDownloadBlob({ blob: new Blob(['png']), fileName: '分享.png' })).rejects.toThrow('disk full');
         expect(mocks.share).not.toHaveBeenCalled();
+    });
+    it('调用方声明自己提示失败时，分享出错只记警告、照常抛给调用方；没声明的照旧进「查看报错」', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        mocks.write.mockRejectedValue(new Error('disk full'));
+        await expect(shareOrDownloadBlob({ blob: new Blob(['png']), fileName: '分享.png', handlesFailure: true })).rejects.toThrow('disk full');
+        expect(error).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith('Native Blob Share Error', expect.any(Error));
+        await expect(shareOrDownloadBlob({ blob: new Blob(['png']), fileName: '分享.png' })).rejects.toThrow('disk full');
+        expect(error).toHaveBeenCalledWith('Native Blob Share Error', expect.any(Error));
     });
 });

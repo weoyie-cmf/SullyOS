@@ -24,15 +24,16 @@ interface CoverProps {
     entries: HandbookEntry[];
     userName: string;
     generating: boolean;
+    /** 今天那份的生成状态，放在日期与按钮下面，占满卡片宽度 */
+    status?: React.ReactNode;
     onGenerateToday: () => void;
     onOpenDate: (date: string) => void;
 }
 
 // ─── 装饰用的简版 Washi tape ───────────────────────────────
 const TapeStripe: React.FC<{
-    width: number; rotate: number; color: string; pattern?: 'stripe' | 'flower' | 'dot';
-    style?: React.CSSProperties;
-}> = ({ width, rotate, color, pattern = 'stripe', style }) => {
+    width: number; rotate: number; color: string; pattern?: 'stripe' | 'flower';
+}> = ({ width, rotate, color, pattern = 'stripe' }) => {
     let bg: string;
     let bgSize: string | undefined;
     if (pattern === 'flower') {
@@ -41,9 +42,6 @@ const TapeStripe: React.FC<{
         );
         bg = `${color} url("data:image/svg+xml,${svg}")`;
         bgSize = '14px 14px';
-    } else if (pattern === 'dot') {
-        bg = `${color} radial-gradient(rgba(255,255,255,0.55) 1.5px, transparent 1.5px)`;
-        bgSize = '8px 8px';
     } else {
         bg = `repeating-linear-gradient(135deg, ${color} 0 8px, rgba(255,255,255,0.4) 8px 12px, ${color} 12px 22px)`;
     }
@@ -56,14 +54,13 @@ const TapeStripe: React.FC<{
                 transform: `rotate(${rotate}deg)`,
                 boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
                 clipPath: 'polygon(2% 0, 100% 6%, 99% 100%, 0 95%)',
-                ...style,
             }}
         />
     );
 };
 
 const HandbookCover: React.FC<CoverProps> = ({
-    today, todayEntry, entries, userName, generating, onGenerateToday, onOpenDate,
+    today, todayEntry, entries, userName, generating, status, onGenerateToday, onOpenDate,
 }) => {
     const otherEntries = entries.filter(e => e.date !== today);
     const season = seasonOf(today);
@@ -74,7 +71,7 @@ const HandbookCover: React.FC<CoverProps> = ({
 
     return (
         <div
-            className="flex-1 overflow-y-auto no-scrollbar pb-12 relative"
+            className="sully-side-inset -ml-[var(--safe-left,0px)] -mr-[var(--safe-right,0px)] flex-1 overflow-y-auto no-scrollbar pb-12 relative"
             style={{
                 background: `${PAPER_TONES.paperWarm} radial-gradient(circle at 20% 10%, rgba(251,184,200,0.18) 0%, transparent 40%), radial-gradient(circle at 80% 60%, rgba(185,211,224,0.18) 0%, transparent 40%)`,
             }}
@@ -292,7 +289,7 @@ const HandbookCover: React.FC<CoverProps> = ({
                                     style={{
                                         ...CUTE_STACK,
                                         background: `linear-gradient(135deg, ${PAPER_TONES.accentBlush} 0%, ${PAPER_TONES.accentRose} 100%)`,
-                                        color: '#fff',
+                                        color: PAPER_TONES.ink,
                                         boxShadow: '0 2px 6px rgba(242,157,176,0.4)',
                                     }}
                                 >
@@ -314,6 +311,7 @@ const HandbookCover: React.FC<CoverProps> = ({
                             </div>
                         </div>
                     </div>
+                    <div className="-ml-7">{status}</div>
                 </div>
             </div>
 
@@ -352,7 +350,7 @@ const HandbookCover: React.FC<CoverProps> = ({
                     <div className="text-center py-10" style={{ color: PAPER_TONES.inkSoft }}>
                         <Notebook className="w-9 h-9 mx-auto mb-2 opacity-40" weight="thin" />
                         <div className="text-[13px]" style={CUTE_STACK}>之前还没有记过</div>
-                        <div className="text-[11px] mt-1 opacity-70" style={CUTE_STACK}>
+                        <div className="text-xs mt-1 opacity-90" style={CUTE_STACK}>
                             没关系 · 想翻的时候再翻 ♡
                         </div>
                     </div>
@@ -378,11 +376,11 @@ const HandbookCover: React.FC<CoverProps> = ({
                                     style={{ transform: `rotate(${tilt * 0.3}deg)` }}
                                 >
                                     {/* 散落贴纸 */}
-                                    <ScatteredStickers seed={e.id} count={2} zone="corners" />
+                                    <ScatteredStickers seed={e.id} count={2} />
 
                                     {/* 侧出的 tab 标签 */}
                                     <div
-                                        className="absolute right-0 top-3 px-2 py-0.5 text-[9px] font-bold tracking-widest z-10"
+                                        className="absolute right-0 top-3 px-2 py-0.5 text-[10px] font-bold tracking-widest z-10"
                                         style={{
                                             background: tab,
                                             color: PAPER_TONES.ink,
@@ -418,7 +416,7 @@ const HandbookCover: React.FC<CoverProps> = ({
                                             <span
                                                 style={{
                                                     ...MONO_STACK,
-                                                    fontSize: 9,
+                                                    fontSize: 11,
                                                     letterSpacing: '0.25em',
                                                     color: PAPER_TONES.inkSoft,
                                                 }}
